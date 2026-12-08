@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT_DIR}/scripts/lib/ui.sh"
 STATE_DIR="${TUNLET_STATE_DIR:-${ROOT_DIR}/.local}"
+source "${ROOT_DIR}/scripts/lib/microvm.sh"
+IS_MICROVM=0
+[[ "${TUNLET_RUNTIME:-container}" != microvm && ! -f "${VM_PID_FILE}" ]] || IS_MICROVM=1
 if [[ -n "${TUNLET_INSTALL_ROOT:-}" ]]; then
   RESTORE_COMMAND="tunlet install"
 else
@@ -13,6 +16,7 @@ CONTAINER_NAME="tunlet"
 IMAGE_NAME="tunlet-runtime:local-arm64"
 DRY_RUN=0
 ASSUME_YES=0
+ORIGINAL_ARGS=("$@")
 
 usage() {
   if [[ "${TUNLET_LANG}" == "en" ]]; then
@@ -58,10 +62,18 @@ while [[ "$#" -gt 0 ]]; do
   shift
 done
 
+if [[ "${DRY_RUN}" != 1 ]]; then
+  source "${ROOT_DIR}/scripts/lib/state-lock.sh"
+  tunlet_state_lock "$0" "${ORIGINAL_ARGS[@]}"
+fi
 tunlet_ui_title "清理运行空间" "Reclaim runtime space"
 printf '%s\n' "$(tunlet_text '将删除以下 Tunlet 运行数据：' 'The following Tunlet runtime data will be removed:')"
-printf '%s\n' "$(tunlet_text "  - 容器：${CONTAINER_NAME}" "  - Container: ${CONTAINER_NAME}")"
-printf '%s\n' "$(tunlet_text "  - 镜像：${IMAGE_NAME}" "  - Image: ${IMAGE_NAME}")"
+if [[ "${IS_MICROVM}" == 1 ]]; then
+  printf '  - MicroVM: %s\n' "${VM_RUNTIME_DIR}"
+else
+  printf '%s\n' "$(tunlet_text "  - 容器：${CONTAINER_NAME}" "  - Container: ${CONTAINER_NAME}")"
+  printf '%s\n' "$(tunlet_text "  - 镜像：${IMAGE_NAME}" "  - Image: ${IMAGE_NAME}")"
+fi
 printf '%s\n' "$(tunlet_text '  - 会话令牌和 Tunlet 临时文件' '  - Session token and Tunlet temporary files')"
 echo
 tunlet_ui_note "命令、服务器、账号和钥匙串密码将保留。" \
@@ -103,7 +115,11 @@ cleanup_temp_root() {
   )
 }
 
-if command -v container >/dev/null 2>&1; then
+if [[ "${IS_MICROVM}" == 1 ]]; then
+  tunlet_vm_stop
+  rm -rf -- "${VM_RUNTIME_DIR}"
+  rm -f -- "${VM_LOG_FILE}"
+elif command -v container >/dev/null 2>&1; then
   container_ready=1
   if ! container system status >/dev/null 2>&1; then
     if ! container system start >/dev/null; then
@@ -129,9 +145,11 @@ fi
 rm -f -- "${STATE_DIR}/helper-token"
 temp_root="${TMPDIR:-/tmp}"
 temp_root="${temp_root%/}"
-cleanup_temp_root "${temp_root}"
-if [[ "${temp_root}" != "/tmp" ]]; then
-  cleanup_temp_root "/tmp"
+if [[ "${IS_MICROVM}" != 1 ]]; then
+  cleanup_temp_root "${temp_root}"
+  if [[ "${temp_root}" != "/tmp" ]]; then
+    cleanup_temp_root "/tmp"
+  fi
 fi
 
 tunlet_ui_ok "运行空间已清理。" "Runtime space reclaimed."

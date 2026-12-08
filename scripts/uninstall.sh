@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT_DIR}/scripts/lib/ui.sh"
 STATE_DIR="${TUNLET_STATE_DIR:-${ROOT_DIR}/.local}"
+source "${ROOT_DIR}/scripts/lib/microvm.sh"
+IS_MICROVM=0
+[[ "${TUNLET_RUNTIME:-container}" != microvm && ! -f "${VM_PID_FILE}" ]] || IS_MICROVM=1
 EXPECTED_INSTALL_ROOT="${HOME}/Library/Application Support/Tunlet"
 INSTALL_ROOT="${TUNLET_INSTALL_ROOT:-}"
 LAUNCHER_PATH="${HOME}/.local/bin/tunlet"
@@ -20,6 +23,9 @@ CREDENTIAL_SERVICE="io.github.piktcai.tunlet.credentials"
 DRY_RUN=0
 ASSUME_YES=0
 INCLUDE_BUILDER=0
+ORIGINAL_ARGS=("$@")
+REMOVE_LEGACY=0
+[[ ! -f "${STATE_DIR}/legacy-container-runtime" ]] || REMOVE_LEGACY=1
 
 usage() {
   if [[ "${TUNLET_LANG}" == "en" ]]; then
@@ -72,10 +78,21 @@ done
   exit 1
 }
 
+if [[ "${DRY_RUN}" != 1 ]]; then
+  source "${ROOT_DIR}/scripts/lib/state-lock.sh"
+  tunlet_state_lock "$0" "${ORIGINAL_ARGS[@]}"
+fi
 tunlet_ui_title "卸载" "Uninstall"
 printf '%s\n' "$(tunlet_text '将删除以下内容：' 'The following items will be removed:')"
-printf '%s\n' "$(tunlet_text "  - 容器：${CONTAINER_NAME}" "  - Container: ${CONTAINER_NAME}")"
-printf '%s\n' "$(tunlet_text "  - 镜像：${IMAGE_NAME}" "  - Image: ${IMAGE_NAME}")"
+if [[ "${IS_MICROVM}" == 1 ]]; then
+  printf '  - MicroVM: %s\n' "${VM_RUNTIME_DIR}"
+  if [[ "${REMOVE_LEGACY}" == 1 ]]; then
+    printf '%s\n' "$(tunlet_text '  - 升级前遗留的 Tunlet 容器与运行镜像' '  - Legacy Tunlet container and runtime image retained during upgrade')"
+  fi
+else
+  printf '%s\n' "$(tunlet_text "  - 容器：${CONTAINER_NAME}" "  - Container: ${CONTAINER_NAME}")"
+  printf '%s\n' "$(tunlet_text "  - 镜像：${IMAGE_NAME}" "  - Image: ${IMAGE_NAME}")"
+fi
 printf '%s\n' "$(tunlet_text "  - 本地状态：${STATE_DIR}" "  - Local state: ${STATE_DIR}")"
 printf '%s\n' "$(tunlet_text '  - Tunlet 保存到 macOS 钥匙串的密码' '  - Passwords saved by Tunlet in macOS Keychain')"
 printf '%s\n' "$(tunlet_text '  - Tunlet 临时文件' '  - Tunlet temporary files')"
@@ -129,6 +146,10 @@ cleanup_temp_root() {
   )
 }
 
+if [[ "${IS_MICROVM}" == 1 ]]; then
+  tunlet_vm_stop
+fi
+if [[ "${IS_MICROVM}" != 1 || "${REMOVE_LEGACY}" == 1 || "${INCLUDE_BUILDER}" == 1 ]]; then
 if command -v container >/dev/null 2>&1; then
   container_ready=1
   if ! container system status >/dev/null 2>&1; then
@@ -140,9 +161,22 @@ if command -v container >/dev/null 2>&1; then
   fi
 
   if [[ "${container_ready}" == 1 ]]; then
+    if [[ "${IS_MICROVM}" != 1 || "${REMOVE_LEGACY}" == 1 ]]; then
     container stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
     container delete --force "${CONTAINER_NAME}" >/dev/null 2>&1 || true
     container image delete --force "${IMAGE_NAME}" >/dev/null 2>&1 || true
+    fi
+
+    if [[ "${REMOVE_LEGACY}" == 1 ]]; then
+      legacy_containers="$(container list --all --format json)" || exit 1
+      legacy_images="$(container image list)" || exit 1
+      if [[ "${legacy_containers}" == *'"id":"tunlet"'* ]] || \
+         printf '%s\n' "${legacy_images}" | awk '$1 == "tunlet-runtime" && $2 == "local-arm64" { found=1 } END { exit !found }'; then
+        tunlet_ui_error "旧版运行数据尚未删除，请检查 Apple Container 后重试卸载。" \
+          "Legacy runtime data remains. Check Apple Container and retry uninstall."
+        exit 1
+      fi
+    fi
 
     if [[ "${INCLUDE_BUILDER}" == 1 ]]; then
       container builder delete --force >/dev/null 2>&1 || true
@@ -152,9 +186,20 @@ if command -v container >/dev/null 2>&1; then
       container system stop >/dev/null 2>&1 || true
     fi
   fi
+  if [[ "${container_ready}" != 1 && "${REMOVE_LEGACY}" == 1 ]]; then
+    tunlet_ui_error "旧版运行数据尚未清理，保留程序以便稍后重试卸载。" \
+      "Legacy runtime cleanup is incomplete. The application is retained so uninstall can be retried."
+    exit 1
+  fi
 else
+  if [[ "${REMOVE_LEGACY}" == 1 ]]; then
+    tunlet_ui_error "清理旧版运行数据需要 Apple Container；程序已保留，请恢复工具后重试。" \
+      "Apple Container is needed to remove the legacy runtime. Restore the tool and retry."
+    exit 1
+  fi
   tunlet_ui_warn "未找到 Apple Container，跳过容器和镜像清理。" \
     "Apple Container was not found. Skipping container and image cleanup."
+fi
 fi
 
 if [[ -x "${CREDENTIAL_HELPER}" ]]; then
@@ -176,9 +221,11 @@ fi
 
 temp_root="${TMPDIR:-/tmp}"
 temp_root="${temp_root%/}"
-cleanup_temp_root "${temp_root}"
-if [[ "${temp_root}" != "/tmp" ]]; then
-  cleanup_temp_root "/tmp"
+if [[ "${IS_MICROVM}" != 1 ]]; then
+  cleanup_temp_root "${temp_root}"
+  if [[ "${temp_root}" != "/tmp" ]]; then
+    cleanup_temp_root "/tmp"
+  fi
 fi
 
 if [[ "${INSTALLED_MODE}" == 1 ]]; then

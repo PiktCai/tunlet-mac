@@ -46,6 +46,7 @@ private struct RunnerOptions {
     let rootfsURL: URL
     let initrdURL: URL?
     let secretDirURL: URL?
+    let pidFileURL: URL?
     let cpus: Int
     let memoryMB: UInt64
     let cmdline: String
@@ -58,6 +59,7 @@ private struct RunnerOptions {
     Options:
       --initrd <path>                Optional initrd image
       --secret-dir <dir>             Optional host directory mounted read-only as virtiofs tag 'tunlet-secrets'
+      --pid-file <path>              Lock the session and record the runner PID
       --cpus <n>                     vCPU count (default: 2)
       --memory-mb <n>                RAM size in MiB (default: 512)
       --cmdline <args>               Linux kernel command line
@@ -73,6 +75,7 @@ private struct RunnerOptions {
         var rootfsPath: String?
         var initrdPath: String?
         var secretDirPath: String?
+        var pidFilePath: String?
         var cpus = 2
         var memoryMB: UInt64 = 512
         var cmdline = "console=hvc0 root=/dev/vda ro init=/opt/tunlet/vm-init.sh quiet"
@@ -97,13 +100,16 @@ private struct RunnerOptions {
                 initrdPath = value
             case "--secret-dir":
                 secretDirPath = value
+            case "--pid-file":
+                pidFilePath = value
             case "--cpus":
                 guard let parsed = Int(value), parsed > 0 else {
                     throw RunnerError.invalidArguments("Invalid --cpus value: \(value)")
                 }
                 cpus = parsed
             case "--memory-mb":
-                guard let parsed = UInt64(value), parsed >= 128 else {
+                guard let parsed = UInt64(value), parsed >= 128,
+                      parsed <= UInt64.max / (1024 * 1024) else {
                     throw RunnerError.invalidArguments("Invalid --memory-mb value (minimum 128): \(value)")
                 }
                 memoryMB = parsed
@@ -159,17 +165,40 @@ private struct RunnerOptions {
                 try PortForward.parse("127.0.0.1:11080:11080")
             ]
         }
+        guard Set(forwards.map(\.hostPort)).count == forwards.count else {
+            throw RunnerError.invalidArguments("Duplicate host ports are not allowed.")
+        }
 
         return RunnerOptions(
             kernelURL: URL(fileURLWithPath: kernelPath),
             rootfsURL: URL(fileURLWithPath: rootfsPath),
             initrdURL: initrdURL,
             secretDirURL: secretDirURL,
+            pidFileURL: pidFilePath.map { URL(fileURLWithPath: $0) },
             cpus: cpus,
             memoryMB: memoryMB,
             cmdline: cmdline,
             forwards: forwards
         )
+    }
+}
+
+private final class ProcessLease {
+    private let file: FileHandle
+
+    init(url: URL) throws {
+        let fd = Darwin.open(url.path, O_RDWR | O_CREAT | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else {
+            throw RunnerError.runtimeFailure("Cannot open the session lock.")
+        }
+        file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            throw RunnerError.runtimeFailure("A Tunlet VM session is already running.")
+        }
+        guard fchmod(fd, 0o600) == 0, ftruncate(fd, 0) == 0 else {
+            throw RunnerError.runtimeFailure("Cannot update the session lock.")
+        }
+        try file.write(contentsOf: Data("\(getpid())\n".utf8))
     }
 }
 
@@ -179,8 +208,22 @@ private final class LoopbackVsockForwarder {
     private let vmQueue: DispatchQueue
     private weak var socketDevice: VZVirtioSocketDevice?
     private let acceptQueue: DispatchQueue
+    private let relaySlots = DispatchSemaphore(value: 256)
     private var listenFd: Int32 = -1
-    private var stopped = false
+    private let stateLock = NSLock()
+    private var stoppedState = false
+    private var stopped: Bool {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return stoppedState
+        }
+        set {
+            stateLock.lock()
+            stoppedState = newValue
+            stateLock.unlock()
+        }
+    }
 
     init(forward: PortForward, vmQueue: DispatchQueue, socketDevice: VZVirtioSocketDevice) {
         self.forward = forward
@@ -259,80 +302,126 @@ private final class LoopbackVsockForwarder {
     }
 
     private func handleClient(clientFd: Int32) {
+        guard relaySlots.wait(timeout: .now()) == .success else {
+            Darwin.close(clientFd)
+            return
+        }
+        let slots = relaySlots
         let guestPort = forward.guestPort
         vmQueue.async { [weak self] in
             guard let self, let device = self.socketDevice else {
                 Darwin.close(clientFd)
+                slots.signal()
                 return
             }
             device.connect(toPort: guestPort) { result in
                 switch result {
                 case .success(let connection):
-                    Self.pump(tcpFd: clientFd, vsockConnection: connection)
+                    Self.pump(tcpFd: clientFd, vsockConnection: connection) { slots.signal() }
                 case .failure:
                     Darwin.close(clientFd)
+                    slots.signal()
                 }
             }
         }
     }
 
-    private static func pump(tcpFd: Int32, vsockConnection: VZVirtioSocketConnection) {
-        let vsockFd = vsockConnection.fileDescriptor
-        let group = DispatchGroup()
-        let queue = DispatchQueue.global(qos: .userInitiated)
+    private static func pump(tcpFd: Int32, vsockConnection: VZVirtioSocketConnection, onClose: @escaping () -> Void) {
+        SocketRelay(tcpFd: tcpFd, connection: vsockConnection, onClose: onClose).start()
+    }
+}
 
-        group.enter()
-        queue.async {
-            copyLoop(from: tcpFd, to: vsockFd)
-            Darwin.shutdown(vsockFd, SHUT_WR)
-            group.leave()
-        }
+// DispatchIO keeps idle connections off the global worker pool. Each direction
+// has at most one 16 KiB read outstanding and waits for its writes to drain.
+@available(macOS 13.0, *)
+private final class SocketRelay {
+    private let queue = DispatchQueue(label: "io.github.piktcai.tunlet.relay")
+    private let tcp: DispatchIO
+    private let vsock: DispatchIO
+    private let tcpFd: Int32
+    private let vsockFd: Int32
+    private let onClose: () -> Void
+    private var retainedSelf: SocketRelay?
+    private var closed = false
+    private var completedDirections = 0
+    private let chunkSize = 16 * 1024
 
-        group.enter()
-        queue.async {
-            copyLoop(from: vsockFd, to: tcpFd)
-            Darwin.shutdown(tcpFd, SHUT_WR)
-            group.leave()
-        }
-
-        group.notify(queue: queue) {
+    init(tcpFd: Int32, connection: VZVirtioSocketConnection, onClose: @escaping () -> Void) {
+        self.tcpFd = tcpFd
+        self.vsockFd = connection.fileDescriptor
+        self.onClose = onClose
+        tcp = DispatchIO(type: .stream, fileDescriptor: tcpFd, queue: queue) { _ in
             Darwin.close(tcpFd)
-            vsockConnection.close()
+        }
+        vsock = DispatchIO(type: .stream, fileDescriptor: connection.fileDescriptor, queue: queue) { _ in
+            connection.close()
+        }
+        tcp.setLimit(lowWater: 1)
+        vsock.setLimit(lowWater: 1)
+        tcp.setLimit(highWater: chunkSize)
+        vsock.setLimit(highWater: chunkSize)
+    }
+
+    func start() {
+        retainedSelf = self
+        queue.async {
+            self.forward(from: self.tcp, to: self.vsock, destinationFd: self.vsockFd)
+            self.forward(from: self.vsock, to: self.tcp, destinationFd: self.tcpFd)
         }
     }
 
-    private static func copyLoop(from srcFd: Int32, to dstFd: Int32) {
-        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
-        while true {
-            let bytesRead = buffer.withUnsafeMutableBytes { ptr in
-                Darwin.read(srcFd, ptr.baseAddress, ptr.count)
-            }
-            if bytesRead < 0 {
-                if errno == EINTR {
-                    continue
+    private func forward(from source: DispatchIO, to destination: DispatchIO, destinationFd: Int32) {
+        guard !closed else { return }
+        var totalRead = 0
+        var pendingWrites = 0
+        var readCompleted = false
+
+        func finishRead() {
+            guard !self.closed, readCompleted, pendingWrites == 0 else { return }
+            if totalRead == self.chunkSize {
+                self.forward(from: source, to: destination, destinationFd: destinationFd)
+            } else {
+                Darwin.shutdown(destinationFd, SHUT_WR)
+                self.completedDirections += 1
+                if self.completedDirections == 2 {
+                    self.close()
                 }
-                break
-            }
-            if bytesRead == 0 {
-                break
-            }
-            var offset = 0
-            while offset < bytesRead {
-                let bytesWritten = buffer.withUnsafeBytes { ptr in
-                    Darwin.write(dstFd, ptr.baseAddress!.advanced(by: offset), bytesRead - offset)
-                }
-                if bytesWritten < 0 {
-                    if errno == EINTR {
-                        continue
-                    }
-                    return
-                }
-                if bytesWritten == 0 {
-                    return
-                }
-                offset += bytesWritten
             }
         }
+
+        source.read(offset: 0, length: chunkSize, queue: queue) { done, data, error in
+            guard !self.closed else { return }
+            if error != 0 {
+                self.close()
+                return
+            }
+            if let data, !data.isEmpty {
+                totalRead += data.count
+                pendingWrites += 1
+                destination.write(offset: 0, data: data, queue: self.queue) { written, _, writeError in
+                    guard !self.closed else { return }
+                    if writeError != 0 {
+                        self.close()
+                    } else if written {
+                        pendingWrites -= 1
+                        finishRead()
+                    }
+                }
+            }
+            if done {
+                readCompleted = true
+                finishRead()
+            }
+        }
+    }
+
+    private func close() {
+        guard !closed else { return }
+        closed = true
+        tcp.close(flags: .stop)
+        vsock.close(flags: .stop)
+        onClose()
+        retainedSelf = nil
     }
 }
 
@@ -358,7 +447,7 @@ private final class VMController: NSObject, VZVirtualMachineDelegate {
 
         installSignalHandlers()
 
-        vmQueue.async {
+        vmQueue.async { [weak self] in
             machine.start { [weak self] result in
                 guard let self else { return }
                 switch result {
@@ -501,14 +590,23 @@ private final class VMController: NSObject, VZVirtualMachineDelegate {
 private struct TunletVMMain {
     static func main() {
         signal(SIGPIPE, SIG_IGN)
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments == ["--help"] || arguments == ["-h"] ||
+            arguments == ["run", "--help"] || arguments == ["run", "-h"] {
+            print(RunnerOptions.usage)
+            return
+        }
         guard #available(macOS 13.0, *) else {
             fputs("tunlet-vm: macOS 13.0 or later is required.\n", stderr)
             Darwin.exit(1)
         }
         do {
-            let options = try RunnerOptions.parse(Array(CommandLine.arguments.dropFirst()))
+            let options = try RunnerOptions.parse(arguments)
+            let lease = try options.pidFileURL.map { try ProcessLease(url: $0) }
             let controller = VMController(options: options)
-            try controller.run()
+            try withExtendedLifetime((controller, lease)) {
+                try controller.run()
+            }
         } catch {
             fputs("tunlet-vm: \(error)\n", stderr)
             Darwin.exit(1)

@@ -44,18 +44,21 @@ trap cleanup EXIT INT TERM
 
 swiftc \
   -parse-as-library \
+  -target "$(uname -m)-apple-macos13.0" \
+  -module-cache-path "${scratch_dir}/module-cache" \
   -O \
   -framework Virtualization \
   -framework Foundation \
   "${SOURCE_PATH}" \
   -o "${scratch_dir}/tunlet-vm"
 
-mkdir -p "${OUTPUT_DIR}"
-install -m 0755 "${scratch_dir}/tunlet-vm" "${OUTPUT_PATH}"
 codesign --force --sign - \
   --entitlements "${ENTITLEMENTS_PATH}" \
   --identifier io.github.piktcai.tunlet.vm \
-  "${OUTPUT_PATH}"
+  "${scratch_dir}/tunlet-vm"
+codesign --verify --strict "${scratch_dir}/tunlet-vm"
+mkdir -p "${OUTPUT_DIR}"
+install -m 0755 "${scratch_dir}/tunlet-vm" "${OUTPUT_PATH}"
 printf '%s\n' "${source_hash}" >"${HASH_PATH}"
 chmod 600 "${HASH_PATH}"
 

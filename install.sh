@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SOURCE_URL="${TUNLET_SOURCE_URL:-https://codeload.github.com/PiktCai/tunlet-mac/tar.gz/refs/heads/main}"
+SOURCE_URL="${TUNLET_SOURCE_URL:-https://codeload.github.com/PiktCai/tunlet-mac/tar.gz/refs/heads/feat/microvm-runtime}"
 TEMP_ROOT="${TMPDIR:-/tmp}"
 TEMP_ROOT="${TEMP_ROOT%/}"
 TEMP_DIR=""
@@ -56,7 +56,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 [[ "$(uname -s)" == "Darwin" ]] || fail "$(text '需要 macOS。' 'macOS is required.')"
-[[ "$(uname -m)" == "arm64" ]] || fail "$(text '需要 Apple 芯片。' 'Apple silicon is required.')"
+[[ "$(uname -m)" == "arm64" || "$(uname -m)" == "x86_64" ]] || fail "Unsupported host architecture"
 command -v curl >/dev/null 2>&1 || fail "$(text '缺少 curl。' 'curl is required.')"
 command -v tar >/dev/null 2>&1 || fail "$(text '缺少 tar。' 'tar is required.')"
 
