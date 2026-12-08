@@ -18,7 +18,7 @@ BUILD_BASE_IMAGE_PRESENT=0
 PACKAGE_PATH=""
 TUNLET_RUNTIME="${TUNLET_RUNTIME:-microvm}"
 MICROVM_ASSETS="${TUNLET_MICROVM_ASSETS:-}"
-MICROVM_BASE_URL="https://github.com/PiktCai/tunlet-mac/releases/download/microvm-base-v1"
+MICROVM_BASE_URL="https://github.com/PiktCai/tunlet-mac/releases/download/microvm-base-v2"
 if [[ -n "${TUNLET_INSTALL_ROOT:-}" ]]; then
   SETUP_COMMAND="tunlet install"
 else

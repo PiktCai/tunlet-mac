@@ -49,7 +49,7 @@ brew install squashfs zstd
 
 安装器会把源码下载到临时目录，将程序安装到 `~/Library/Application Support/Tunlet`，并在 `~/.local/bin` 创建 `tunlet` 命令；结束后删除下载和构建临时文件，不保留仓库副本，也不需要 `sudo`。希望先审阅脚本时，可直接查看仓库中的 [install.sh](install.sh)。
 
-安装程序会校验下载的[开源内核和底座](https://github.com/PiktCai/tunlet-mac/releases/tag/microvm-base-v1)，再与官方 aTrust 安装包在本机拼装。Apple Silicon 可以自动下载已验证版本，也可以使用本地 `.deb` 或 `.zip`；Intel Mac 需要提供机构的 AMD64 `.deb`，尚待实机验证。
+安装程序会校验下载的[开源内核和底座](https://github.com/PiktCai/tunlet-mac/releases/tag/microvm-base-v2)，再与官方 aTrust 安装包在本机拼装。Apple Silicon 可以自动下载已验证版本，也可以使用本地 `.deb` 或 `.zip`；Intel Mac 需要提供机构的 AMD64 `.deb`，尚待实机验证。
 
 也可以克隆仓库后安装：
 
@@ -59,7 +59,7 @@ cd tunlet-mac
 ./tunlet install
 ```
 
-重新运行 one-liner 即可更新程序。安装器会编译小型虚拟机启动器和钥匙串辅助程序；已有运行文件可以保留，需要更新内核或底座时选择重新构建。
+重新运行 one-liner 即可更新程序。安装器会编译小型虚拟机启动器和钥匙串辅助程序；已有运行文件可以保留；要使用新版精简内核，请在更新时选择重新构建。
 
 只想临时使用、不安装全局命令，可以在源码目录运行：
 
@@ -114,7 +114,7 @@ tunlet language zh
 https://raw.githubusercontent.com/PiktCai/tunlet-mac/main/tunlet.yaml
 ```
 
-GitHub Raw 无法访问时，可以改用 `https://cdn.jsdelivr.net/gh/PiktCai/tunlet-mac@main/tunlet.yaml`。客户端不支持 URL 导入时，再下载 [tunlet.yaml](tunlet.yaml) 作为本地配置。该配置使用 `MATCH` 规则转发全部流量，不会和原有代理节点合并。请先连接 Tunlet，再切换到这个配置。
+GitHub Raw 无法访问时，可以改用 `https://cdn.jsdelivr.net/gh/PiktCai/tunlet-mac@main/tunlet.yaml`。客户端不支持 URL 导入时，再下载 [tunlet.yaml](tunlet.yaml) 作为本地配置。该配置将全部请求交给 Tunlet，不会和原有代理节点合并；实际进入 aTrust 隧道的流量仍由机构的资源访问策略决定。请先连接 Tunlet，再切换到这个配置。
 
 ### 密码与 Touch ID
 
@@ -131,7 +131,7 @@ tunlet credentials forget
 
 ## 空间管理
 
-MicroVM 直接挂载压缩文件，不保留解包快照。当前 ARM64 构建的根文件系统约 84 MiB、内核约 62 MiB，另有很小的启动器和账号设置。运行时分配的内存会在停止后释放，不计入磁盘占用。
+MicroVM 直接挂载压缩文件，不保留解包快照。当前 ARM64 构建的根文件系统约 85 MiB、内核约 24 MiB（合计约 109 MiB），另有很小的启动器和账号设置。运行时分配的内存会在停止后释放，不计入磁盘占用。
 
 急需空间时，可以保留命令、服务器、账号和钥匙串密码，只移除 Tunlet 镜像及临时数据：
 
