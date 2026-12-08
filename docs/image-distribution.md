@@ -5,7 +5,7 @@ MicroVM 不依赖 OCI 仓库。公开发行物分为两部分：
 - `vmlinux-<arch>`：Linux 内核。
 - `tunlet-base-<arch>.tar.zst`：开源动态库、supervisor、vsock 桥接器和启动脚本。
 
-安装器按 SHA-256 校验它们，再与用户提供或从官方 CDN 下载的 aTrust 安装包合并，生成本机的 `rootfs.sqsh`。公开底座不包含深信服文件，最终运行镜像不会公开上传。
+安装器自动择优使用 GitHub 或 Gitee，并按内置的清单 SHA-256 验证全部下载文件，再与用户提供或从官方 CDN 下载的 aTrust 安装包合并，生成本机的 `rootfs.sqsh`。公开底座不包含深信服文件，最终运行镜像不会公开上传。
 
 ## 在自己的设备间迁移
 
@@ -37,3 +37,9 @@ TUNLET_MICROVM_ASSETS=/absolute/path/to/assets ./tunlet setup /absolute/path/to/
 ```
 
 一般用户使用 README 中的安装入口即可。
+
+## 国内发行镜像
+
+[Gitee 镜像](https://gitee.com/pikt/tunlet-mac/releases)只同步公开开源底座，不包含 aTrust 文件。维护者可以在本地终端临时设置 `GITEE_TOKEN`，然后运行 `bash scripts/sync-gitee-base.sh microvm-base-v2`。脚本校验 GitHub 的发行资产、同步公开主分支和标签，并在上传后重新读取公开下载文件进行比对。
+
+如需自动同步，可以在 GitHub 仓库 Actions Secrets 中设置 `GITEE_TOKEN`，然后手动运行 “Sync open-source base to Gitee” 工作流；由普通发布事件触发的正式底座发行版也会同步。未设置令牌时工作流不执行写入。

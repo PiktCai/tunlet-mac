@@ -49,7 +49,7 @@ brew install squashfs zstd
 
 安装器会把源码下载到临时目录，将程序安装到 `~/Library/Application Support/Tunlet`，并在 `~/.local/bin` 创建 `tunlet` 命令；结束后删除下载和构建临时文件，不保留仓库副本，也不需要 `sudo`。希望先审阅脚本时，可直接查看仓库中的 [install.sh](install.sh)。
 
-安装程序会校验下载的[开源内核和底座](https://github.com/PiktCai/tunlet-mac/releases/tag/microvm-base-v2)，再与官方 aTrust 安装包在本机拼装。Apple Silicon 可以自动下载已验证版本，也可以使用本地 `.deb` 或 `.zip`；Intel Mac 需要提供机构的 AMD64 `.deb`，尚待实机验证。
+安装程序会校验下载的[开源内核和底座](https://github.com/PiktCai/tunlet-mac/releases/tag/microvm-base-v2)，再与官方 aTrust 安装包在本机拼装。开源底座自动选择 GitHub 或 Gitee，并以程序内置的 SHA-256 校验值验证。Apple Silicon 可以自动下载已验证版本，也可以使用本地 `.deb` 或 `.zip`；Intel Mac 需要提供机构的 AMD64 `.deb`，尚待实机验证。
 
 也可以克隆仓库后安装：
 
