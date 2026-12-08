@@ -4,8 +4,6 @@
 
 > 本项目不包含深信服 aTrust 安装包、许可证、账号、密码或预构建镜像。请确认所在机构允许使用相应客户端和网络服务。
 
-> MicroVM 分支正在验证；在线安装还需要发布配套的开源底座发行物。当前稳定版仍在 `main`。
-
 ## 原理
 
 ```text
@@ -51,7 +49,7 @@ brew install squashfs zstd
 
 安装器会把源码下载到临时目录，将程序安装到 `~/Library/Application Support/Tunlet`，并在 `~/.local/bin` 创建 `tunlet` 命令；结束后删除下载和构建临时文件，不保留仓库副本，也不需要 `sudo`。希望先审阅脚本时，可直接查看仓库中的 [install.sh](install.sh)。
 
-安装程序会校验下载的开源内核和底座，再与官方 aTrust 安装包在本机拼装。Apple Silicon 可以自动下载已验证版本，也可以使用本地 `.deb` 或 `.zip`；Intel Mac 需要提供机构的 AMD64 `.deb`，尚待实机验证。
+安装程序会校验下载的[开源内核和底座](https://github.com/PiktCai/tunlet-mac/releases/tag/microvm-base-v1)，再与官方 aTrust 安装包在本机拼装。Apple Silicon 可以自动下载已验证版本，也可以使用本地 `.deb` 或 `.zip`；Intel Mac 需要提供机构的 AMD64 `.deb`，尚待实机验证。
 
 也可以克隆仓库后安装：
 
