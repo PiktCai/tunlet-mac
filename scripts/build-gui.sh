@@ -10,7 +10,7 @@ core="$OUTPUT/Contents/Resources/core"
 mkdir -p "$core/bundled-bin"
 for item in tunlet LICENSE NOTICE.md; do cp "$ROOT/$item" "$core/"; done
 mkdir -p "$core/scripts" "$core/Sources"
-for script in start.sh stop.sh setup.sh setup-microvm.sh assemble-rootfs.sh build-credentials.sh build-vm-runner.sh credentials.sh reclaim.sh uninstall.sh; do
+for script in gui-uninstall.sh gui-setup.sh start.sh stop.sh setup.sh setup-microvm.sh assemble-rootfs.sh build-credentials.sh build-vm-runner.sh credentials.sh reclaim.sh uninstall.sh; do
   cp "$ROOT/scripts/$script" "$core/scripts/"
 done
 cp -R "$ROOT/scripts/lib" "$core/scripts/"
@@ -27,6 +27,7 @@ minimum="$(
       vtool -show-build "$binary" | awk '$1=="minos" {print $2}'
     done; } | awk -F. '{n=$1*1000000+$2*1000+$3; if(n>max){max=n;version=$0}} END{print version}'
 )"
+bash "$ROOT/scripts/build-gui-icon.sh" "$OUTPUT/Contents/Resources/Tunlet.icns"
 cat > "$OUTPUT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -34,9 +35,10 @@ cat > "$OUTPUT/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>Tunlet</string>
 <key>CFBundleIdentifier</key><string>io.github.piktcai.tunlet.gui</string>
 <key>CFBundleName</key><string>Tunlet</string>
+<key>CFBundleIconFile</key><string>Tunlet.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1.2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>$minimum</string>
 <key>LSUIElement</key><true/>
 </dict></plist>

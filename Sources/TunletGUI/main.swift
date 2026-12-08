@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 final class ConnectionModel: ObservableObject {
-    enum Phase { case idle, preparing, starting, password, sms, save, stopping }
+    enum Phase { case idle, preparing, starting, password, sms, save, stopping, uninstalling }
     @Published var server = ""
     @Published var username = ""
     @Published var password = ""
@@ -18,6 +18,14 @@ final class ConnectionModel: ObservableObject {
     @Published var licenseAccepted = false
     @Published var proxyOwned = false
     @Published var proxyMessage = ""
+    @Published var transfer: TransferProgress?
+    @Published var setupStage: SetupStage = .initializing
+    @Published var cancellingSetup = false
+    @Published var confirmUninstall = false
+    @Published var settingsNotice = ""
+    @Published var settingsFailed = false
+    private var setupParser = SetupEventParser()
+    private var setupCancelDirectory: URL?
     private lazy var systemProxy = SystemProxy(state: home.appendingPathComponent("Library/Application Support/TunletGUI"))
     private var process: Process?
     private var input: Pipe?
@@ -30,8 +38,19 @@ final class ConnectionModel: ObservableObject {
     var core: URL { Bundle.main.resourceURL!.appendingPathComponent("core") }
     var launcher: URL { core.appendingPathComponent("tunlet") }
     var state: URL { home.appendingPathComponent("Library/Application Support/Tunlet/state") }
+    #if TUNLET_UI_PREVIEW
+    private var previewRuntime: Bool?
+    init(previewRuntime: Bool) {
+        self.previewRuntime = previewRuntime
+        server = "https://vpn.example.edu.cn"; username = "demo-user"
+        message = "准备就绪"
+    }
+    #endif
     var runtimeReady: Bool {
-        FileManager.default.fileExists(atPath: state.appendingPathComponent("microvm/rootfs.sqsh").path) &&
+        #if TUNLET_UI_PREVIEW
+        if let previewRuntime { return previewRuntime }
+        #endif
+        return FileManager.default.fileExists(atPath: state.appendingPathComponent("microvm/rootfs.sqsh").path) &&
         FileManager.default.fileExists(atPath: state.appendingPathComponent("microvm/vmlinux").path) &&
         FileManager.default.isExecutableFile(atPath: state.appendingPathComponent("bin/tunlet-vm").path)
     }
@@ -41,7 +60,14 @@ final class ConnectionModel: ObservableObject {
         !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var status: String {
-        if busy { return phase == .preparing ? "正在准备" : (phase == .stopping ? "正在断开" : "正在连接") }
+        if busy {
+            switch phase {
+            case .preparing: return "正在准备"
+            case .stopping: return "正在断开"
+            case .uninstalling: return "正在卸载"
+            default: return "正在连接"
+            }
+        }
         return connected ? "已连接" : (running ? "未连接" : "已断开")
     }
 
@@ -81,6 +107,9 @@ final class ConnectionModel: ObservableObject {
     }
 
     func refresh() {
+        #if TUNLET_UI_PREVIEW
+        if previewRuntime != nil { return }
+        #endif
         guard !busy, !refreshing else { return }
         guard FileManager.default.isExecutableFile(atPath: launcher.path) else {
             message = "应用内置组件不完整，请重新安装 Tunlet。"; failed = true; return
@@ -117,32 +146,78 @@ final class ConnectionModel: ObservableObject {
         }
     }
 
+    var canCancelSetup: Bool {
+        phase == .preparing && !cancellingSetup && setupStage != .committing && setupStage != .complete
+    }
+
+    func cancelPreparation() {
+        guard canCancelSetup, let directory = setupCancelDirectory else { return }
+        do {
+            try Data().write(to: directory.appendingPathComponent("cancel"), options: .atomic)
+            cancellingSetup = true; message = "正在取消并清理临时文件…"
+        } catch { message = "无法取消，请稍后重试。" }
+    }
+
     func prepare(package: URL? = nil) {
         guard !busy, !running else { return }
-        failed = false; phase = .preparing; message = "正在准备运行文件…"
-        let task = makeProcess("setup", extra: package.map { [$0.path] } ?? [])
+        failed = false; settingsFailed = false; settingsNotice = ""; phase = .preparing; message = "正在准备运行文件…"
+        setupParser = SetupEventParser(); transfer = nil; setupStage = .initializing; cancellingSetup = false
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tunlet-gui-cancel-" + UUID().uuidString)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch { phase = .idle; failed = true; message = "无法创建准备目录。"; settingsNotice = message; settingsFailed = true; return }
+        setupCancelDirectory = directory
+        let task = makeProcess("setup")
+        task.executableURL = URL(fileURLWithPath: "/bin/bash")
+        task.arguments = [core.appendingPathComponent("scripts/gui-setup.sh").path] + (package.map { [$0.path] } ?? [])
+        var env = task.environment ?? [:]
+        env["TUNLET_SETUP_CANCEL_FILE"] = directory.appendingPathComponent("cancel").path
+        task.environment = env
         let stdin = Pipe(), output = Pipe()
         task.standardInput = stdin; task.standardOutput = output; task.standardError = output
-        output.fileHandleForReading.readabilityHandler = { handle in
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil }
+            if data.isEmpty { handle.readabilityHandler = nil; return }
+            DispatchQueue.main.async { self?.receiveSetup(data) }
         }
         task.terminationHandler = { [weak self] task in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.phase = .idle
-                self.failed = task.terminationStatus != 0 || !self.runtimeReady
-                self.message = self.failed ? "准备失败，请检查网络或选择机构提供的安装包。" : "运行环境准备完成"
-                self.refresh()
+                let cancelled = self.cancellingSetup && task.terminationStatus != 0
+                self.phase = .idle; self.transfer = nil; self.cancellingSetup = false
+                self.setupCancelDirectory = nil
+                try? FileManager.default.removeItem(at: directory)
+                self.failed = !cancelled && (task.terminationStatus != 0 || !self.runtimeReady)
+                self.message = cancelled ? "已取消，原有运行环境保持不变。" :
+                    (self.failed ? "准备失败，请检查网络或选择机构提供的安装包。" : "运行环境准备完成")
+                self.settingsNotice = self.message; self.settingsFailed = self.failed
+                // Keep cancellation feedback visible until the user retries.
+                if !cancelled { self.refresh() }
             }
         }
         do {
             try task.run()
-            // For an existing runtime answer the rebuild prompt; for a clean setup choose the official package.
-            let lines = runtimeReady ? (package == nil ? "y\n1\n" : "y\n") : (package == nil ? "1\n" : "")
-            try stdin.fileHandleForWriting.write(contentsOf: Data(lines.utf8))
+            // The transaction always prepares a fresh staged runtime.
+            if package == nil { try stdin.fileHandleForWriting.write(contentsOf: Data("1\n".utf8)) }
             stdin.fileHandleForWriting.closeFile()
-        } catch { phase = .idle; failed = true; message = "无法开始准备运行环境。" }
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            setupCancelDirectory = nil; phase = .idle; failed = true; message = "无法开始准备运行环境。"; settingsNotice = message; settingsFailed = true
+        }
+    }
+
+    private func receiveSetup(_ data: Data) {
+        guard phase == .preparing else { return }
+        for event in setupParser.feed(data) {
+            switch event {
+            case .stage(let stage):
+                setupStage = stage; transfer = nil
+                if !cancellingSetup { message = stage.description }
+            case .download(let sample):
+                transfer = TransferProgress(sample: sample, at: ProcessInfo.processInfo.systemUptime, previous: transfer)
+                if !cancellingSetup { message = "正在下载" + sample.kind.title + "…" }
+            }
+        }
     }
 
     func connect() {
@@ -219,11 +294,11 @@ final class ConnectionModel: ObservableObject {
         do {
             if systemProxy.pending {
                 try systemProxy.restore()
-                proxyMessage = "已恢复原代理设置。"
+                proxyMessage = ""
             } else {
                 guard connected else { return }
                 try systemProxy.enable()
-                proxyMessage = "系统 SOCKS 代理已开启。"
+                proxyMessage = ""
             }
         } catch { proxyMessage = error.localizedDescription }
         proxyOwned = systemProxy.pending
@@ -239,6 +314,69 @@ final class ConnectionModel: ObservableObject {
             quitAfterStopping = true
             disconnect()
         } else { NSApplication.shared.terminate(nil) }
+    }
+
+    func saveAccountSettings() {
+        guard !busy, !running else { return }
+        let cleanServer = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanServer.isEmpty, !cleanUser.isEmpty, !cleanServer.contains(where: \.isNewline),
+              !cleanUser.contains(where: \.isNewline) else {
+            settingsFailed = true; settingsNotice = "请填写有效的服务器和账号。"; return
+        }
+        do {
+            try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            for (name, value) in [("server", cleanServer), ("username", cleanUser)] {
+                let file = state.appendingPathComponent(name)
+                try Data((value + "\n").utf8).write(to: file, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            }
+            server = cleanServer; username = cleanUser; settingsFailed = false
+            settingsNotice = "账号设置已保存。"
+        } catch { settingsFailed = true; settingsNotice = "无法保存账号设置。" }
+    }
+
+    func uninstallRuntime() {
+        guard !busy else { return }
+        if systemProxy.pending {
+            toggleProxy()
+            guard !proxyOwned else {
+                failed = true; message = "请先恢复系统代理，再卸载运行环境。"; settingsNotice = message; settingsFailed = true
+                return
+            }
+        }
+        phase = .uninstalling; message = "正在停止连接并删除运行环境…"; failed = false; settingsFailed = false; settingsNotice = ""
+        let task = makeProcess("uninstall")
+        task.executableURL = URL(fileURLWithPath: "/bin/bash")
+        task.arguments = [core.appendingPathComponent("scripts/gui-uninstall.sh").path]
+        let output = Pipe()
+        task.standardOutput = output; task.standardError = output
+        output.fileHandleForReading.readabilityHandler = { handle in
+            if handle.availableData.isEmpty { handle.readabilityHandler = nil }
+        }
+        task.terminationHandler = { [weak self] task in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.phase = .idle
+                self.failed = task.terminationStatus != 0
+                if !self.failed {
+                    self.server = ""; self.username = ""; self.password = ""; self.sms = ""
+                    self.licenseAccepted = false; self.saveMode = 1
+                    self.running = false; self.connected = false
+                    self.proxyOwned = false; self.proxyMessage = ""
+                    self.transfer = nil; self.cancellingSetup = false
+                    UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "io.github.piktcai.tunlet.gui")
+                    self.message = "运行环境和数据已删除，可重新开始使用。"
+                    self.settingsNotice = self.message
+                } else {
+                    self.message = "卸载未完成，请检查系统代理或钥匙串权限后重试。"
+                    self.settingsNotice = self.message; self.settingsFailed = true
+                    self.refresh()
+                }
+            }
+        }
+        do { try task.run() } catch { phase = .idle; failed = true; message = "无法开始卸载。"; settingsNotice = message; settingsFailed = true }
     }
 
     func disconnect() {
@@ -269,145 +407,254 @@ final class ConnectionModel: ObservableObject {
     }
 }
 
+private enum TunletLayout {
+    static let spacing: CGFloat = 12
+    static let sectionSpacing: CGFloat = 18
+    static let padding: CGFloat = 20
+}
+private extension View {
+    @ViewBuilder
+    func tunletPrimaryButton() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { self.buttonStyle(.glassProminent).controlSize(.large) }
+        else { self.buttonStyle(.borderedProminent).controlSize(.large) }
+        #else
+        self.buttonStyle(.borderedProminent).controlSize(.large)
+        #endif
+    }
+}
+private struct TunletHeading: View {
+    let title: String
+    let subtitle: String
+    let active: Bool
+    var body: some View {
+        HStack(spacing: TunletLayout.spacing) {
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable().interpolation(.high).frame(width: 42, height: 42)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                HStack(spacing: 5) {
+                    if active {
+                        Circle().fill(Color.green).frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                    }
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
 struct ConnectionPanel: View {
     @ObservedObject var model: ConnectionModel
     @Environment(\.openWindow) private var openWindow
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: model.connected ? "checkmark.shield.fill" : "shield")
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(model.connected ? Color.green : Color.accentColor)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Tunlet").font(.headline)
-                    Text(model.status).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if model.busy { ProgressView().controlSize(.small) }
-            }
+        VStack(alignment: .leading, spacing: TunletLayout.spacing) {
+            TunletHeading(title: "Tunlet", subtitle: model.status, active: model.connected)
             if !model.server.isEmpty {
-                Text(model.server).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text(model.server).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .truncationMode(.middle)
             }
-            Button {
-                if model.running { model.disconnect() }
-                else if model.canConnect { model.connect() }
-                else { openSettings() }
-            } label: {
-                Text(model.running ? "断开连接" : (model.runtimeReady ? "连接" : "开始设置"))
-                    .frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).controlSize(.large).disabled(model.busy)
+            if [.password, .sms, .save].contains(model.phase) {
+                Button { openAuthentication() } label: {
+                    Label("继续认证", systemImage: "person.badge.key").frame(maxWidth: .infinity)
+                }.tunletPrimaryButton()
+            } else {
+                Button {
+                    if model.running { model.disconnect() }
+                    else if model.canConnect { model.connect(); if model.busy || model.failed { openAuthentication() } }
+                    else { openSettings() }
+                } label: {
+                    Label(model.running ? "断开连接" : (model.runtimeReady ? "连接" : "开始设置"),
+                          systemImage: model.running ? "pause.circle" : "power")
+                        .frame(maxWidth: .infinity)
+                }.tunletPrimaryButton().disabled(model.busy)
+            }
             Divider()
-            Toggle("系统代理", isOn: Binding(get: { model.proxyOwned }, set: { _ in model.toggleProxy() }))
-                .toggleStyle(.switch)
-                .disabled(model.busy || (!model.connected && !model.proxyOwned))
+            HStack {
+                Label("系统代理", systemImage: "network")
+                Spacer()
+                Toggle("系统代理", isOn: Binding(get: { model.proxyOwned }, set: { _ in model.toggleProxy() }))
+                    .labelsHidden().toggleStyle(.switch)
+                    .disabled(model.busy || (!model.connected && !model.proxyOwned))
+            }
             if !model.proxyMessage.isEmpty {
                 Text(model.proxyMessage).font(.caption).foregroundStyle(.secondary)
             }
             if model.busy || model.failed {
-                Text(model.message).font(.caption).foregroundStyle(model.failed ? Color.red : Color.secondary)
-            }
-            if [.password, .sms, .save].contains(model.phase) {
-                Button("继续认证…") { openSettings() }
+                HStack(alignment: .top, spacing: 6) {
+                    if model.busy { ProgressView().controlSize(.small) }
+                    Text(model.message).font(.caption).foregroundStyle(model.failed ? Color.red : Color.secondary)
+                }
             }
             Divider()
-            Button { openSettings() } label: { Label("设置…", systemImage: "gearshape") }
-                .buttonStyle(.plain)
-            Button { model.quit() } label: { Label("退出 Tunlet", systemImage: "power") }
-                .buttonStyle(.plain).disabled(model.busy)
-        }.padding(16).frame(width: 295)
+            HStack {
+                Button { openSettings() } label: { Label("设置…", systemImage: "gearshape") }
+                    .buttonStyle(.borderless)
+                Spacer()
+                Button { model.quit() } label: { Label("退出", systemImage: "power") }
+                    .buttonStyle(.borderless).disabled(model.busy)
+            }
+        }.padding(TunletLayout.padding).frame(width: 310)
         .onAppear { model.refresh() }
     }
     private func openSettings() {
         openWindow(id: "settings")
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
+    private func openAuthentication() {
+        openWindow(id: "authentication")
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
 }
 
-struct SettingsView: View {
+struct AuthenticationView: View {
     @ObservedObject var model: ConnectionModel
+    @Environment(\.dismissWindow) private var dismissWindow
     @FocusState private var focus: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 14) {
-                Image(systemName: "shield.lefthalf.filled")
-                    .font(.system(size: 36, weight: .light)).foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Tunlet").font(.largeTitle.weight(.semibold))
-                    Text("安全、轻量的远程资源连接").foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-            if !model.runtimeReady || model.phase == .preparing {
-                GroupBox("运行环境") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("首次使用需要在本机组装运行文件。Tunlet 不包含 aTrust 闭源安装包。")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Toggle("我有权使用并在本机运行机构提供的 aTrust 客户端", isOn: $model.licenseAccepted)
-                            .toggleStyle(.checkbox)
-                        HStack {
-                            Button("下载并准备") { model.prepare() }.buttonStyle(.borderedProminent)
-                                .disabled(!model.licenseAccepted || model.busy)
-                            Button("选择安装包…") { choosePackage() }.disabled(!model.licenseAccepted || model.busy)
-                        }
-                    }.padding(8)
-                }
-            } else {
-                GroupBox("账号与连接") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledContent("服务器") { TextField("vpn.example.edu.cn", text: $model.server).labelsHidden() }
-                        LabeledContent("账号") { TextField("账号", text: $model.username).labelsHidden() }
-                    }.textFieldStyle(.roundedBorder).padding(8).disabled(model.busy || model.running)
-                }
-            }
-            if model.phase == .password {
+        VStack(alignment: .leading, spacing: TunletLayout.sectionSpacing) {
+            TunletHeading(title: "连接认证", subtitle: model.server, active: model.connected)
+            switch model.phase {
+            case .password:
                 SecureField("aTrust 密码", text: $model.password).textFieldStyle(.roundedBorder).focused($focus)
                 HStack {
                     Button("取消") { model.cancelInput() }
                     Spacer()
-                    Button("继续") { model.submitPassword() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    Button("继续") { model.submitPassword() }.keyboardShortcut(.defaultAction).tunletPrimaryButton()
                 }
-            } else if model.phase == .sms {
+            case .sms:
                 TextField("短信验证码", text: $model.sms).textFieldStyle(.roundedBorder).focused($focus)
                 HStack {
                     Button("取消") { model.cancelInput() }
                     Spacer()
-                    Button("验证") { model.submitSMS() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    Button("验证") { model.submitSMS() }.keyboardShortcut(.defaultAction).tunletPrimaryButton()
                 }
-            } else if model.phase == .save {
+            case .save:
                 Picker("保存密码", selection: $model.saveMode) {
                     Text("每次 Touch ID 确认（推荐）").tag(1)
                     Text("自动读取").tag(2)
                     Text("不保存").tag(3)
                 }.pickerStyle(.radioGroup)
-                Button("完成") { model.submitSave() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-            } else if model.runtimeReady {
                 HStack {
-                    Text(model.status).foregroundStyle(.secondary)
                     Spacer()
-                    Button(model.running ? "断开连接" : "连接") { model.running ? model.disconnect() : model.connect() }
-                        .buttonStyle(.borderedProminent).disabled(model.busy || (!model.running && !model.canConnect))
+                    Button("完成") { model.submitSave() }.keyboardShortcut(.defaultAction).tunletPrimaryButton()
+                }
+            default:
+                HStack {
+                    if model.busy { ProgressView().controlSize(.small) }
+                    Text(model.message).foregroundStyle(model.failed ? Color.red : Color.secondary)
+                }
+                if !model.busy {
+                    HStack { Spacer(); Button("关闭") { dismissWindow(id: "authentication") }.keyboardShortcut(.defaultAction) }
                 }
             }
-            HStack {
-                if model.busy { ProgressView().controlSize(.small) }
-                Text(model.message).font(.callout).foregroundStyle(model.failed ? Color.red : Color.secondary)
-                Spacer()
+        }.padding(TunletLayout.padding).frame(width: 380)
+        .onChange(of: model.phase) { focus = true }
+        .onChange(of: model.connected) {
+            if model.connected { dismissWindow(id: "authentication") }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: ConnectionModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: TunletLayout.sectionSpacing) {
+            TunletHeading(title: "Tunlet 设置", subtitle: "账号与运行环境", active: false)
+            GroupBox("账号") {
+                VStack(alignment: .leading, spacing: TunletLayout.spacing) {
+                    LabeledContent("服务器") { TextField("vpn.example.edu.cn", text: $model.server).labelsHidden() }
+                    LabeledContent("账号") { TextField("账号", text: $model.username).labelsHidden() }
+                    HStack {
+                        Text("连接与代理在菜单栏操作。").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("保存") { model.saveAccountSettings() }.tunletPrimaryButton()
+                            .disabled(model.busy || model.running || model.server.isEmpty || model.username.isEmpty)
+                    }
+                }.textFieldStyle(.roundedBorder).padding(8).disabled(model.busy || model.running)
+            }
+            GroupBox("运行环境") {
+                VStack(alignment: .leading, spacing: TunletLayout.spacing) {
+                    if model.runtimeReady && model.phase != .preparing {
+                        Label("运行环境已就绪", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                        Text("使用菜单栏图标连接或断开。").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("首次使用需要在本机组装运行文件。Tunlet 不包含 aTrust 闭源安装包。")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Toggle("我有权使用并在本机运行机构提供的 aTrust 客户端", isOn: $model.licenseAccepted)
+                            .toggleStyle(.checkbox).disabled(model.busy)
+                        if model.phase == .preparing {
+                            if let progress = model.transfer {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text(progress.sample.kind.title).font(.subheadline.weight(.medium))
+                                        Spacer()
+                                        Text(progress.sample.source.title).foregroundStyle(.secondary)
+                                    }
+                                    ProgressView(value: progress.fraction)
+                                    HStack {
+                                        Text(progress.bytesLabel)
+                                        Spacer()
+                                        Text("\(Int(progress.fraction * 100))%")
+                                    }.monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                                    HStack {
+                                        Text(progress.speedLabel)
+                                        Spacer()
+                                        Text(progress.remainingLabel)
+                                    }.monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                                }
+                            } else { ProgressView().controlSize(.small) }
+                            HStack {
+                                Spacer()
+                                Button(model.cancellingSetup ? "正在取消…" : "取消") { model.cancelPreparation() }
+                                    .disabled(!model.canCancelSetup)
+                            }
+                        } else {
+                            HStack {
+                                Button("下载并准备") { model.prepare() }.tunletPrimaryButton()
+                                    .disabled(!model.licenseAccepted || model.busy)
+                                Button("选择安装包…") { choosePackage() }.disabled(!model.licenseAccepted || model.busy)
+                            }
+                        }
+                    }
+                    if model.phase == .preparing || model.phase == .uninstalling {
+                        Text(model.message).font(.caption).foregroundStyle(model.failed ? Color.red : Color.secondary)
+                    }
+                }.padding(8)
             }
             if model.runtimeReady {
-                Divider()
-                LabeledContent("本地代理") {
-                    Button("127.0.0.1:11080") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString("127.0.0.1:11080", forType: .string)
-                    }.buttonStyle(.plain).font(.system(.body, design: .monospaced))
-                        .help("复制 SOCKS5 地址")
+                GroupBox("高级") {
+                    LabeledContent("本地 SOCKS5") {
+                        Button("127.0.0.1:11080") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString("127.0.0.1:11080", forType: .string)
+                        }.buttonStyle(.plain).font(.system(.body, design: .monospaced))
+                            .help("复制 SOCKS5 地址")
+                    }.padding(8)
                 }
-                Toggle("系统代理", isOn: Binding(get: { model.proxyOwned }, set: { _ in model.toggleProxy() }))
-                    .disabled(model.busy || (!model.connected && !model.proxyOwned))
-                if !model.proxyMessage.isEmpty { Text(model.proxyMessage).font(.caption).foregroundStyle(.secondary) }
             }
-        }.padding(24).frame(width: 440)
-            .onChange(of: model.phase) { _ in focus = true }
+            Divider()
+            HStack {
+                Text("数据管理").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("卸载运行环境与数据…", role: .destructive) { model.confirmUninstall = true }
+                    .buttonStyle(.borderless).font(.caption).disabled(model.busy)
+            }
+            if !model.busy && !model.settingsNotice.isEmpty {
+                Text(model.settingsNotice).font(.caption).foregroundStyle(model.settingsFailed ? Color.red : Color.secondary)
+            }
+        }.padding(TunletLayout.padding).frame(width: 440)
+            .alert("卸载运行环境与数据？", isPresented: $model.confirmUninstall) {
+                Button("取消", role: .cancel) {}
+                Button("卸载", role: .destructive) { model.uninstallRuntime() }
+            } message: {
+                Text("将停止连接并删除虚拟机、下载文件、账号设置、日志和钥匙串密码。命令行共享的运行数据也会清除，但应用本身仍可重新初始化。")
+            }
             .onAppear { model.refresh() }
     }
     private func choosePackage() {
@@ -419,6 +666,7 @@ struct SettingsView: View {
     }
 }
 
+#if !TUNLET_UI_PREVIEW
 @main
 struct TunletGUI: App {
     @StateObject private var model = ConnectionModel()
@@ -426,6 +674,9 @@ struct TunletGUI: App {
         MenuBarExtra("Tunlet", systemImage: model.connected ? "checkmark.shield.fill" : "shield") {
             ConnectionPanel(model: model)
         }.menuBarExtraStyle(.window)
+        Window("Tunlet 认证", id: "authentication") {
+            AuthenticationView(model: model)
+        }.windowResizability(.contentSize).defaultLaunchBehavior(.suppressed)
         Window("Tunlet 设置", id: "settings") {
             SettingsView(model: model)
         }.windowResizability(.contentSize)
@@ -438,3 +689,5 @@ struct TunletGUI: App {
                                     ProcessInfo.processInfo.arguments.contains("--settings")) ? .presented : .suppressed)
     }
 }
+
+#endif

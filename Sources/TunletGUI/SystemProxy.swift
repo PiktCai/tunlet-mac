@@ -2,7 +2,7 @@ import Foundation
 import SystemConfiguration
 import Security
 
-/// Only owns settings explicitly enabled by Tunlet. Never takes over another proxy.
+/// Leases the active service proxy configuration after an explicit user action.
 struct ProxyLease: Codable, Equatable {
     let serviceID: String
     let previous: Data
@@ -14,7 +14,7 @@ enum ProxyError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unavailable: return "没有可用的网络服务。"
-        case .conflict: return "检测到现有系统代理。请先用原代理应用关闭它。"
+        case .conflict: return "当前代理由其他网络服务管理，无法安全切换。"
         case .authorization: return "未获得修改系统网络设置的权限。"
         case .changed: return "代理设置已被其他应用改变，Tunlet 不会覆盖它。"
         case .failed: return "无法更新网络设置，请在系统设置中检查代理。"
@@ -35,8 +35,10 @@ enum ProxyPolicy {
         return false
     }
     static func proposed(_ config: [String: Any]) throws -> [String: Any] {
-        guard !hasProxy(config) else { throw ProxyError.conflict }
+        // Only replace ordinary proxy switches on this service. Preserve all
+        // addresses, exceptions, and unrelated settings for exact restoration.
         var next = config
+        for key in enableKeys where config[key] != nil { next[key] = 0 }
         next["SOCKSEnable"] = 1
         next["SOCKSProxy"] = "127.0.0.1"
         next["SOCKSPort"] = 11080
@@ -45,10 +47,17 @@ enum ProxyPolicy {
     static func equals(_ left: [String: Any], _ right: [String: Any]) -> Bool {
         NSDictionary(dictionary: left).isEqual(to: right)
     }
-    enum RestoreDecision { case unchanged, restore, conflict }
+    static func isTunletSOCKS(_ config: [String: Any]) -> Bool {
+        (config["SOCKSEnable"] as? NSNumber)?.boolValue == true &&
+        config["SOCKSProxy"] as? String == "127.0.0.1" &&
+        (config["SOCKSPort"] as? NSNumber)?.intValue == 11080
+    }
+    enum RestoreDecision { case unchanged, restore, relinquish, conflict }
     static func restoreDecision(current: [String: Any], previous: [String: Any], applied: [String: Any]) -> RestoreDecision {
         if equals(current, previous) { return .unchanged }
-        return equals(current, applied) ? .restore : .conflict
+        if equals(current, applied) { return .restore }
+        // A subsequent proxy client has fully taken over. Leave it alone.
+        return isTunletSOCKS(current) ? .conflict : .relinquish
     }
     static func encode(_ value: [String: Any]) throws -> Data {
         try PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0)
@@ -83,7 +92,7 @@ final class ProxyLeaseJournal {
         guard pending, let record = lease, serviceID == record.serviceID else { throw ProxyError.changed }
         let previous = try ProxyPolicy.decode(record.previous), applied = try ProxyPolicy.decode(record.applied)
         switch ProxyPolicy.restoreDecision(current: current, previous: previous, applied: applied) {
-        case .unchanged: break
+        case .unchanged, .relinquish: break
         case .restore: try apply(previous)
         case .conflict: throw ProxyError.changed
         }
@@ -137,18 +146,16 @@ final class SystemProxy {
     func enable() throws {
         guard !pending else { throw ProxyError.changed }
         let id = try primaryService()
-        // Check the live effective proxies too: another app may own a different service.
-        if let live = SCDynamicStoreCopyProxies(nil) as? [String: Any], ProxyPolicy.hasProxy(live) {
-            throw ProxyError.conflict
-        }
         try authorized { prefs in
             let proxy = try protocolFor(prefs, id)
-            // Recheck the effective configuration immediately before making a change.
-            if let live = SCDynamicStoreCopyProxies(nil) as? [String: Any], ProxyPolicy.hasProxy(live) {
+            guard SCNetworkProtocolGetEnabled(proxy) else { throw ProxyError.unavailable }
+            let previous = config(proxy)
+            // A proxy managed outside the primary service is not ours to change.
+            if let live = SCDynamicStoreCopyProxies(nil) as? [String: Any],
+               ProxyPolicy.hasProxy(live), !ProxyPolicy.hasProxy(previous) {
                 throw ProxyError.conflict
             }
-            guard SCNetworkProtocolGetEnabled(proxy) else { throw ProxyError.unavailable }
-            try journal.begin(serviceID: id, previous: config(proxy)) {
+            try journal.begin(serviceID: id, previous: previous) {
                 try commit($0, proxy: proxy, prefs: prefs)
             }
         }

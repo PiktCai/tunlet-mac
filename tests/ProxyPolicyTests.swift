@@ -9,10 +9,17 @@ struct ProxyPolicyTests {
         precondition(applied["SOCKSProxy"] as? String == "127.0.0.1")
         precondition(applied["SOCKSPort"] as? Int == 11080)
         precondition(applied["ExceptionsList"] as? [String] == ["localhost", "*.local"])
-        for config: [String: Any] in [["HTTPEnable": 1], ["ProxyAutoConfigEnable": true], ["__SCOPED__": ["en0": ["SOCKSEnable": 1]]]] {
-            do { _ = try ProxyPolicy.proposed(config); preconditionFailure("Overwrote another proxy") }
-            catch ProxyError.conflict {}
-        }
+        let existing: [String: Any] = ["HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": 7890,
+                                       "HTTPSEnable": 1, "ProxyAutoConfigEnable": true,
+                                       "SOCKSEnable": 1, "SOCKSProxy": "127.0.0.1", "SOCKSPort": 7890]
+        let takeover = try ProxyPolicy.proposed(existing)
+        precondition(ProxyPolicy.isTunletSOCKS(takeover))
+        precondition(takeover["HTTPEnable"] as? Int == 0 && takeover["HTTPSEnable"] as? Int == 0)
+        precondition(takeover["ProxyAutoConfigEnable"] as? Int == 0)
+        precondition(takeover["HTTPPort"] as? Int == 7890)
+        precondition(ProxyPolicy.restoreDecision(current: takeover, previous: existing, applied: takeover) == .restore)
+        let thirdParty: [String: Any] = ["SOCKSEnable": 1, "SOCKSProxy": "127.0.0.1", "SOCKSPort": 7891]
+        precondition(ProxyPolicy.restoreDecision(current: thirdParty, previous: existing, applied: takeover) == .relinquish)
         precondition(ProxyPolicy.restoreDecision(current: previous, previous: previous, applied: applied) == .unchanged)
         precondition(ProxyPolicy.restoreDecision(current: applied, previous: previous, applied: applied) == .restore)
         var newer = applied
@@ -48,6 +55,12 @@ struct ProxyPolicyTests {
         precondition(reopened.pending)
         try reopened.restore(serviceID: "fixture", current: current) { _ in preconditionFailure("No change needed") }
         precondition(!reopened.pending)
+        try reopened.begin(serviceID: "fixture", previous: existing) { current = $0 }
+        try reopened.restore(serviceID: "fixture", current: thirdParty) { _ in preconditionFailure("Overwrote new proxy owner") }
+        precondition(!reopened.pending)
+        try reopened.begin(serviceID: "fixture", previous: existing) { current = $0 }
+        try reopened.restore(serviceID: "fixture", current: current) { current = $0 }
+        precondition(!reopened.pending && ProxyPolicy.equals(current, existing))
         print("Proxy policy and durable ownership tests passed without changing any system settings.")
     }
 }

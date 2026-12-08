@@ -13,3 +13,9 @@ output="$(TUNLET_STATE_DIR="$work/state" TUNLET_RUNTIME=microvm "$ROOT/tunlet" -
 if grep -q '^TUNLET_STATUS:' <<< "$output"; then exit 1; fi
 echo 'GUI CLI protocol tests passed.'
 bash "$ROOT/scripts/test-gui-flow.sh"
+
+swiftc -module-cache-path "$work/cache" "$ROOT/Sources/TunletGUI/SetupProgress.swift" "$ROOT/tests/SetupProgressTests.swift" -o "$work/setup-progress"
+"$work/setup-progress"
+bash "$ROOT/scripts/test-gui-setup.sh"
+
+bash "$ROOT/scripts/test-gui-uninstall.sh"

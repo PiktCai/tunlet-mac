@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 STATE_DIR="${TUNLET_STATE_DIR:-${ROOT_DIR}/.local}"
 source "${ROOT_DIR}/scripts/lib/ui.sh"
+source "${ROOT_DIR}/scripts/lib/setup-progress.sh"
 IMAGE_NAME="tunlet-runtime:local-arm64"
 BUILD_BASE_IMAGE="rust:1-bookworm"
 ATRUST_VERSION="2.5.16.20"
@@ -95,6 +96,8 @@ done
 source "${ROOT_DIR}/scripts/lib/state-lock.sh"
 tunlet_state_lock "$0" "$@"
 tunlet_ui_title "准备运行环境" "Prepare runtime"
+tunlet_setup_event "stage:initializing"
+tunlet_check_setup_cancel
 if ! "${ROOT_DIR}/scripts/build-credentials.sh"; then
   tunlet_ui_warn "无法安装钥匙串集成，仍可手动输入密码。" \
     "Keychain integration could not be installed; manual password entry remains available."
@@ -106,21 +109,23 @@ download_official_package() {
   local output="$1"
   tunlet_ui_step "正在从深信服官方 CDN 下载 aTrust ${ATRUST_VERSION} ARM64…" \
     "Downloading aTrust ${ATRUST_VERSION} ARM64 from Sangfor's official CDN..."
-  if ! curl --fail --location --retry 3 --progress-bar \
+  if ! tunlet_progress_download client official 198207056 "$output" curl --fail --location --retry 3 --connect-timeout 8 --speed-limit 1024 --speed-time 20 --max-time 900 --progress-bar \
     "${ATRUST_URL}" --output "${output}"; then
     if [[ "${http_proxy:-}${https_proxy:-}${HTTP_PROXY:-}${HTTPS_PROXY:-}" == *"127.0.0.1"* ]]; then
       tunlet_ui_warn "当前本地代理不可用，将临时直连重试。" \
         "The configured local proxy is unavailable. Retrying without it..."
       rm -f "${output}"
-      env -u http_proxy -u https_proxy -u all_proxy \
+      tunlet_progress_download client official 198207056 "$output" env -u http_proxy -u https_proxy -u all_proxy \
         -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
-        curl --fail --location --retry 3 --progress-bar \
+        curl --fail --location --retry 3 --connect-timeout 8 --speed-limit 1024 --speed-time 20 --max-time 900 --progress-bar \
           "${ATRUST_URL}" --output "${output}"
     else
       return 1
     fi
   fi
 
+  tunlet_setup_event "stage:verifying"
+  tunlet_check_setup_cancel
   local actual_sha256
   actual_sha256="$(shasum -a 256 "${output}" | awk '{print $1}')"
   [[ "${actual_sha256}" == "${ATRUST_SHA256}" ]] || {
@@ -223,13 +228,16 @@ if [[ -z "${package_source}" ]]; then
   esac
 fi
 
+tunlet_check_setup_cancel
 prepare_package "${package_source}"
+tunlet_check_setup_cancel
 
 if [[ "${TUNLET_RUNTIME}" == microvm ]]; then
   if [[ -z "${MICROVM_ASSETS}" ]]; then
     [[ -n "${TEMP_DIR}" ]] || TEMP_DIR="$(mktemp -d "${TEMP_ROOT}/tunlet-setup.XXXXXX")"
     MICROVM_ASSETS="${TEMP_DIR}/assets"
     mkdir -p "${MICROVM_ASSETS}"
+    tunlet_setup_event "stage:selecting"
     source "${ROOT_DIR}/scripts/lib/download-base.sh"
     case "$VM_ARCH" in
       arm64) manifest_digest="$MICROVM_MANIFEST_ARM64" ;;
@@ -237,6 +245,8 @@ if [[ "${TUNLET_RUNTIME}" == microvm ]]; then
     esac
     tunlet_download_verified_base "$VM_ARCH" "$MICROVM_ASSETS" "$manifest_digest" "$MICROVM_BASE_URL" "$MICROVM_GITEE_URL"
   fi
+  tunlet_check_setup_cancel
+  tunlet_setup_event "stage:assembling"
   bash "${ROOT_DIR}/scripts/setup-microvm.sh" "${MICROVM_ASSETS}" "${PACKAGE_PATH}"
   print_completion
   exit 0
