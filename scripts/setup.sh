@@ -71,7 +71,8 @@ macos_major="$(sw_vers -productVersion | cut -d. -f1)"
 
 required_commands="curl shasum"
 if [[ "${TUNLET_RUNTIME}" == microvm ]]; then
-  required_commands="${required_commands} mksquashfs zstd swiftc"
+  required_commands="${required_commands} mksquashfs zstd"
+  [[ -n "${TUNLET_BUNDLED_BIN:-}" ]] || required_commands="${required_commands} swiftc"
 else
   required_commands="${required_commands} container"
 fi

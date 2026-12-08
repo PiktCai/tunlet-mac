@@ -43,3 +43,6 @@ jobs:
         run: bash scripts/test-vm-runner.sh
       - name: Check macOS uninstall boundaries
         run: bash scripts/test-microvm-lifecycle.sh
+
+      - name: Check GUI protocol and proxy ownership policy
+        run: bash scripts/test-gui.sh

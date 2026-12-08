@@ -7,6 +7,8 @@ STATE_DIR="${TUNLET_STATE_DIR:-${ROOT_DIR}/.local}"
 TOKEN_FILE="${STATE_DIR}/helper-token"
 CONTAINER_NAME="tunlet"
 source "${ROOT_DIR}/scripts/lib/microvm.sh"
+source "${ROOT_DIR}/scripts/lib/state-lock.sh"
+tunlet_state_lock "$0" "$@"
 
 if [[ -f "${TOKEN_FILE}" ]]; then
   helper_token="$(cat "${TOKEN_FILE}")"

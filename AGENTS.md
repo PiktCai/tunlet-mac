@@ -6,6 +6,7 @@
 - Publish only the open-source base and kernel. The base release tag in setup.sh and the publishing workflow must match and must not be overwritten after publication. Keep diagnostic builds local and out of releases.
 - Use `Tunlet` for the project name and `tunlet` for commands, images, containers, runtime directories, and temporary file prefixes.
 - Scripts manage only the aTrust runtime. They must not modify the system proxy or third-party proxy clients.
+- The optional macOS GUI may change the system proxy only after an explicit user action. Never overwrite an existing proxy; restore only the exact configuration owned by Tunlet and keep recovery state until restoration succeeds. GUI builds must not contain vendor packages or developer diagnostics.
 - The installed application lives under `~/Library/Application Support/Tunlet`; the user command lives at `~/.local/bin/tunlet`.
 - A source checkout and the installed application must use the same setup, runtime, credential, reclaim, and uninstall implementations.
 - `./tunlet setup` prepares a source checkout without installing a user command. `tunlet install` remains the persistent installed workflow.

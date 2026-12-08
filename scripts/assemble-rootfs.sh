@@ -68,9 +68,13 @@ done
 [[ -f "${ATRUST_DEB}" ]] || fail "aTrust .deb not found: ${ATRUST_DEB}"
 [[ -n "${OUTPUT_SQSH}" ]] || fail "--output is required"
 
-for cmd in ar tar mksquashfs; do
+for cmd in tar mksquashfs; do
   command -v "${cmd}" >/dev/null 2>&1 || fail "missing required command: ${cmd} (on macOS: brew install squashfs)"
 done
+
+if [[ "$(uname -s)" != Darwin ]]; then
+  command -v ar >/dev/null 2>&1 || fail "missing ar"
+fi
 
 if [[ -n "${SHA256}" ]]; then
   if command -v shasum >/dev/null 2>&1; then
@@ -127,9 +131,12 @@ validate_runtime_parents() {
 }
 validate_runtime_parents "${STAGE_DIR}"
 
-# 2. Extract upstream aTrust .deb using portable ar + tar (works natively on macOS)
+# 2. Extract upstream aTrust .deb using macOS system bsdtar or portable ar on Linux.
+deb_members() {
+  if [[ "$(uname -s)" == Darwin ]]; then /usr/bin/tar -tf "$1"; else ar t "$1"; fi
+}
 deb_abs="$(cd "$(dirname "${ATRUST_DEB}")" && pwd)/$(basename "${ATRUST_DEB}")"
-data_member="$(ar t "${deb_abs}" | awk '/^data\.tar\.(xz|gz|zst)\/?$/ { print; exit }')"
+data_member="$(deb_members "${deb_abs}" | awk '/^data\.tar\.(xz|gz|zst)\/?$/ { print; exit }')"
 [[ -n "${data_member}" ]] || fail "could not find data.tar.* inside ${ATRUST_DEB}"
 data_tar="${DEB_AR_DIR}/${data_member%/}"
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -139,7 +146,7 @@ else
   ar p "${deb_abs}" "${data_member}" >"${data_tar}"
 fi
 
-control_member="$(ar t "${deb_abs}" | awk '/^control\.tar\.(xz|gz|zst)\/?$/ { print; exit }')"
+control_member="$(deb_members "${deb_abs}" | awk '/^control\.tar\.(xz|gz|zst)\/?$/ { print; exit }')"
 [[ -n "${control_member}" ]] || fail "upstream .deb is missing control metadata"
 if [[ -n "${control_member}" ]]; then
   control_tar="${DEB_AR_DIR}/${control_member%/}"
