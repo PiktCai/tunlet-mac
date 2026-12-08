@@ -1,0 +1,36 @@
+name: Sync open-source base to Gitee
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing immutable MicroVM base tag
+        required: true
+        default: microvm-base-v2
+permissions:
+  contents: read
+concurrency:
+  group: sync-gitee-base
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'microvm-base-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Mirror only verified public base assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          BASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          if [ -z "$GITEE_TOKEN" ]; then
+            echo "No Gitee token configured; use the local mirror script."
+            exit 0
+          fi
+          bash scripts/sync-gitee-base.sh "$BASE_TAG"

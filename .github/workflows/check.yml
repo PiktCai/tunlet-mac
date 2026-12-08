@@ -20,6 +20,8 @@ jobs:
           sh -n scripts/vm-init.sh
       - name: Check Clash configuration
         run: ./scripts/test-config.sh
+      - name: Check verified mirror fallback
+        run: bash scripts/test-download-base.sh
       - name: Check CLI behavior
         run: ./scripts/test-cli.sh
       - name: Check MicroVM rootfs output transactions
