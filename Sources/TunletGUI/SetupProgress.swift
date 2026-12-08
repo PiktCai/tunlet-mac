@@ -14,7 +14,7 @@ enum SetupStage: String {
         }
     }
 }
-enum DownloadKind: String {
+enum DownloadKind: String, CaseIterable {
     case client, kernel, base
     var title: String {
         switch self {
@@ -41,7 +41,7 @@ struct DownloadSample: Equatable {
     let total: Int64
 }
 enum SetupEvent: Equatable {
-    case stage(SetupStage), download(DownloadSample)
+    case stage(SetupStage), download(DownloadSample), plan([DownloadKind: Int64]), verified(DownloadKind)
 }
 struct SetupEventParser {
     private var tail = Data()
@@ -55,6 +55,12 @@ struct SetupEventParser {
             guard fields.first == "TUNLET_SETUP" else { continue }
             if fields.count == 3, fields[1] == "stage", let stage = SetupStage(rawValue: fields[2]) {
                 events.append(.stage(stage))
+            } else if fields.count == 5, fields[1] == "plan",
+                      let client = Int64(fields[2]), let kernel = Int64(fields[3]), let base = Int64(fields[4]),
+                      [client, kernel, base].allSatisfy({ $0 >= 0 && $0 < Int64.max / 3 }) {
+                events.append(.plan([.client: client, .kernel: kernel, .base: base].filter { $0.value > 0 }))
+            } else if fields.count == 3, fields[1] == "verified", let kind = DownloadKind(rawValue: fields[2]) {
+                events.append(.verified(kind))
             } else if fields.count == 6, fields[1] == "download",
                       let kind = DownloadKind(rawValue: fields[2]), let source = DownloadSource(rawValue: fields[3]),
                       let received = Int64(fields[4]), let total = Int64(fields[5]),
@@ -95,5 +101,43 @@ struct TransferProgress {
         let seconds = Int(ceil(remaining))
         if seconds < 60 { return "剩余约 \(seconds) 秒" }
         return "剩余约 \(seconds / 60) 分 \(seconds % 60) 秒"
+    }
+}
+
+struct ParallelProgress {
+    var plan: [DownloadKind: Int64] = [:]
+    private(set) var transfers: [DownloadKind: TransferProgress] = [:]
+    private(set) var verified: Set<DownloadKind> = []
+    init(plan: [DownloadKind: Int64] = [:]) { self.plan = plan }
+    mutating func update(_ sample: DownloadSample, at time: TimeInterval) {
+        guard !verified.contains(sample.kind) else { return }
+        plan[sample.kind] = sample.total
+        transfers[sample.kind] = TransferProgress(sample: sample, at: time, previous: transfers[sample.kind])
+    }
+    mutating func finish(_ kind: DownloadKind) { verified.insert(kind) }
+    var total: Int64 { plan.values.reduce(0, +) }
+    func received(_ kind: DownloadKind) -> Int64 {
+        verified.contains(kind) ? (plan[kind] ?? 0) : (transfers[kind]?.sample.received ?? 0)
+    }
+    var received: Int64 { plan.keys.map { received($0) }.reduce(0, +) }
+    var fraction: Double { total > 0 ? Double(received) / Double(total) : 0 }
+    var speed: Double { transfers.filter { !verified.contains($0.key) }.values.map(\.speed).reduce(0, +) }
+    var remaining: TimeInterval? {
+        let pending = plan.keys.filter { !verified.contains($0) }
+        let estimates = pending.compactMap { transfers[$0]?.remaining }
+        return estimates.count == pending.count ? estimates.max() : nil
+    }
+    var bytesLabel: String {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        return "\(f.string(fromByteCount: received)) / \(f.string(fromByteCount: total))"
+    }
+    var speedLabel: String {
+        speed >= 1 ? ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file) + "/s" : "正在等待数据…"
+    }
+    var remainingLabel: String {
+        guard let remaining, remaining.isFinite, remaining < 86400 else { return "预计时间计算中" }
+        let seconds = Int(ceil(remaining))
+        return seconds < 60 ? "剩余约 \(seconds) 秒" : "剩余约 \(seconds / 60) 分 \(seconds % 60) 秒"
     }
 }

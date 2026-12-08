@@ -15,6 +15,16 @@ struct SetupProgressTests {
         precondition(stalled.remaining == nil)
         let retry = TransferProgress(sample: .init(kind: .kernel, source: .gitee, received: 0, total: 200), at: 5, previous: p2)
         precondition(retry.speed == 0 && retry.remaining == nil)
+        let planEvents = parser.feed(Data("TUNLET_SETUP:plan:100:200:0\nTUNLET_SETUP:verified:kernel\n".utf8))
+        precondition(planEvents == [.plan([.client: 100, .kernel: 200]), .verified(.kernel)])
+        var aggregate = ParallelProgress(plan: [.client: 100, .kernel: 200])
+        aggregate.update(first, at: 1)
+        aggregate.update(.init(kind: .kernel, source: .github, received: 20, total: 200), at: 1)
+        aggregate.update(p2.sample, at: 3)
+        aggregate.update(.init(kind: .kernel, source: .github, received: 60, total: 200), at: 3)
+        precondition(aggregate.received == 90 && aggregate.speed == 30 && aggregate.remaining == 7)
+        aggregate.finish(.kernel)
+        precondition(aggregate.received == 230 && aggregate.speed == 10)
         print("Setup event, transfer speed and ETA tests passed.")
     }
 }

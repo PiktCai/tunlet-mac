@@ -18,7 +18,7 @@ final class ConnectionModel: ObservableObject {
     @Published var licenseAccepted = false
     @Published var proxyOwned = false
     @Published var proxyMessage = ""
-    @Published var transfer: TransferProgress?
+    @Published var transfer: ParallelProgress?
     @Published var setupStage: SetupStage = .initializing
     @Published var cancellingSetup = false
     @Published var confirmUninstall = false
@@ -211,11 +211,17 @@ final class ConnectionModel: ObservableObject {
         for event in setupParser.feed(data) {
             switch event {
             case .stage(let stage):
-                setupStage = stage; transfer = nil
+                setupStage = stage
+                if [.assembling, .committing, .complete, .cancelled].contains(stage) { transfer = nil }
                 if !cancellingSetup { message = stage.description }
+            case .plan(let plan):
+                transfer = ParallelProgress(plan: plan)
             case .download(let sample):
-                transfer = TransferProgress(sample: sample, at: ProcessInfo.processInfo.systemUptime, previous: transfer)
-                if !cancellingSetup { message = "正在下载" + sample.kind.title + "…" }
+                if transfer == nil { transfer = ParallelProgress() }
+                transfer?.update(sample, at: ProcessInfo.processInfo.systemUptime)
+                if !cancellingSetup { message = "正在下载运行资源…" }
+            case .verified(let kind):
+                transfer?.finish(kind)
             }
         }
     }
@@ -592,11 +598,22 @@ struct SettingsView: View {
                             if let progress = model.transfer {
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack {
-                                        Text(progress.sample.kind.title).font(.subheadline.weight(.medium))
+                                        Text("下载进度").font(.subheadline.weight(.medium))
                                         Spacer()
-                                        Text(progress.sample.source.title).foregroundStyle(.secondary)
+                                        Text("\(progress.verified.count) / \(progress.plan.count)").foregroundStyle(.secondary)
                                     }
                                     ProgressView(value: progress.fraction)
+                                    ForEach(DownloadKind.allCases.filter { progress.plan[$0] != nil }, id: \.self) { kind in
+                                        HStack {
+                                            Text(kind.title)
+                                            Spacer()
+                                            if progress.verified.contains(kind) {
+                                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                            } else if let item = progress.transfers[kind] {
+                                                Text(item.sample.source.title + " · \(Int(item.fraction * 100))%")
+                                            } else { Text("等待中") }
+                                        }.font(.caption).foregroundStyle(.secondary)
+                                    }
                                     HStack {
                                         Text(progress.bytesLabel)
                                         Spacer()
