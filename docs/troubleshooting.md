@@ -64,6 +64,8 @@ tunlet install
 curl --socks5-hostname 127.0.0.1:11080 -I https://example.com
 ```
 
+普通公网资源可能不经过 aTrust 隧道；即使使用 Clash 全局配置，也无法保证目标网站识别为机构 IP。若目标是机构订购的数据库，请优先使用机构提供的正式数据库访问入口。
+
 ### 提示密码登录失败
 
 服务器地址需要是完整的 HTTP(S) URL。当前版本允许只输入域名，并会自动补全为 HTTPS，例如 `vpn.example.edu.cn` 会变成 `https://vpn.example.edu.cn`。旧版本遇到 `sdkCode 20001` 时，先运行 `tunlet stop`，更新 Tunlet，再重新输入服务器地址、账号和密码。
@@ -89,7 +91,7 @@ tunlet install
 du -sh "$HOME/Library/Application Support/Tunlet/state/microvm"
 ```
 
-新后端直接挂载压缩文件，没有解包快照。运行时的可写目录在内存中，停止后释放。安装器留下的内核和根文件系统约 150 MB，实际大小随构建变化。
+MicroVM 直接挂载压缩文件，没有解包快照。运行时的可写目录在内存中，停止后释放。安装器留下的内核和根文件系统约 109 MiB，实际大小随构建变化。
 
 只想临时腾出 Tunlet 镜像空间，同时保留命令、账号设置和钥匙串密码：
 
@@ -115,6 +117,6 @@ tail -n 80 "$HOME/Library/Application Support/Tunlet/state/vm.log"
 ## 已知限制
 
 - 只验证了 Apple Silicon 和 ARM64 aTrust 安装包。
-- 认证流程可能因服务端配置不同而变化。
+- 支持账号密码和短信验证码，其他认证方式尚未实现。
 - aTrust 升级后可能需要重新验证兼容性。
 - SOCKS5 不支持 UDP 转发。

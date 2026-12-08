@@ -4,7 +4,7 @@ Tunlet 当前以 Apple Silicon Mac、Virtualization.framework 和 aTrust 为验�
 
 ## 可以复用的部分
 
-Tunlet 把厂商客户端放进独立的 Linux 环境，在容器内建立 TUN 隧道，再向宿主机提供只监听回环地址的 SOCKS5 代理。这个模式并不专属于 aTrust，可复用的部分包括：
+Tunlet 把厂商客户端放进独立的 Linux 环境，在虚拟机内建立 TUN 隧道，再向宿主机提供只监听回环地址的 SOCKS5 代理。这个模式并不专属于 aTrust，可复用的部分包括：
 
 - 开源底座与本地安装包合并的构建方式
 - 虚拟机生命周期、vsock 转发和凭据临时传递

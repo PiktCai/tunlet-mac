@@ -29,7 +29,7 @@ brew install squashfs zstd
 请帮我在这台 Mac 上安装并检查 Tunlet，项目地址是：
 https://github.com/PiktCai/tunlet-mac
 
-请按当前分支 README 的安装方式操作。开始前确认这是 Apple 芯片 Mac，系统为 macOS 13 或更高版本，并检查 Swift、SquashFS 和 zstd 工具是否齐全。不要关闭或修改我现有的代理软件、系统代理和 Clash 配置。
+请按README 的安装方式操作。开始前确认这是 Apple 芯片 Mac，系统为 macOS 13 或更高版本，并检查 Swift、SquashFS 和 zstd 工具是否齐全。不要关闭或修改我现有的代理软件、系统代理和 Clash 配置。
 
 需要输入 aTrust 服务器、账号、密码或短信验证码时，请暂停并让我自己输入，不要要求我把密码或验证码发到聊天里。安装后检查 tunlet status，但不要自行运行 reclaim 或 uninstall。最后告诉我如何把官方 Tunlet YAML 链接作为 Clash 配置订阅导入。
 ```
@@ -89,7 +89,7 @@ https://cdn.jsdelivr.net/gh/PiktCai/tunlet-mac@main/tunlet.yaml
 
 不同客户端的按钮名称可能是“配置”“Profiles”“订阅”或“从 URL 导入”。新建一个配置，名称填写 `Tunlet`，粘贴上面的地址并更新，然后选择这个配置。
 
-这是一份独立的全局配置，不会和当前配置中的其他代理节点合并。请先运行 `tunlet start`，确认连接成功后再切换。切换后，原有代理不再生效，ChatGPT 或正在操作电脑的 AI Agent 可能会断开，因此最好让 Agent 完成安装后，由你自己切换配置。用完后先切回平时使用的 Clash 配置，再停止 Tunlet。
+这是一份独立的全局配置，不会和当前配置中的其他代理节点合并。实际隧道访问范围取决于机构授权。请先运行 `tunlet start`，确认连接成功后再切换。切换后，原有代理不再生效，ChatGPT 或正在操作电脑的 AI Agent 可能会断开，因此最好让 Agent 完成安装后，由你自己切换配置。用完后先切回平时使用的 Clash 配置，再停止 Tunlet。
 
 不支持 URL 导入的客户端仍可下载仓库中的 [tunlet.yaml](../tunlet.yaml)，再作为本地配置导入。
 
@@ -107,9 +107,9 @@ tunlet stop
 tunlet status
 ```
 
-更新程序时，重新运行安装 one-liner。账号设置和钥匙串密码会保留。
+更新程序时，重新运行安装 one-liner。账号设置和钥匙串密码会保留；要更新内核，请选择重新构建。
 
-如果只是暂时需要腾出约 150 MB 的运行文件空间，可以运行：
+如果只是暂时需要腾出约 109 MiB 的运行文件空间，可以运行：
 
 ```bash
 tunlet reclaim

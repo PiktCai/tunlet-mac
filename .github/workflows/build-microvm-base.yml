@@ -1,20 +1,6 @@
 name: Build MicroVM Base
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/build-microvm-base.yml
-      - scripts/build-microvm-base.sh
-      - scripts/build-vm-kernel.sh
-      - scripts/build-supervisor.sh
-      - scripts/init-runtime.sh
-      - scripts/supervisor.rs
-      - scripts/fake-getlogin.c
-      - scripts/vm-init.sh
-      - scripts/udhcpc.sh
-      - LICENSE
-      - NOTICE.md
   workflow_dispatch:
     inputs:
       publish:
@@ -88,7 +74,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create microvm-base-v1 dist/* \
+          gh release create microvm-base-v2 dist/* \
             --target "${GITHUB_SHA}" --latest=false \
-            --title 'MicroVM base v1' \
+            --title 'MicroVM base v2' \
             --notes 'Open-source Linux kernel and runtime base. No aTrust files are included. Kernel source: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.121.tar.xz. Package versions and license notices are included in the base archive.'
