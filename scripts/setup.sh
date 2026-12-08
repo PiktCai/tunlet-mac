@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+STATE_DIR="${TUNLET_STATE_DIR:-${ROOT_DIR}/.local}"
 source "${ROOT_DIR}/scripts/lib/ui.sh"
 IMAGE_NAME="tunlet-runtime:local-arm64"
 BUILD_BASE_IMAGE="rust:1-bookworm"
@@ -15,6 +16,9 @@ STARTED_SYSTEM=0
 BUILD_STARTED=0
 BUILD_BASE_IMAGE_PRESENT=0
 PACKAGE_PATH=""
+TUNLET_RUNTIME="${TUNLET_RUNTIME:-microvm}"
+MICROVM_ASSETS="${TUNLET_MICROVM_ASSETS:-}"
+MICROVM_BASE_URL="https://github.com/PiktCai/tunlet-mac/releases/download/microvm-base-v1"
 if [[ -n "${TUNLET_INSTALL_ROOT:-}" ]]; then
   SETUP_COMMAND="tunlet install"
 else
@@ -56,13 +60,26 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 [[ "$(uname -s)" == "Darwin" ]] || fail "$(tunlet_text '需要 macOS。' 'macOS is required.')"
-[[ "$(uname -m)" == "arm64" ]] || fail "$(tunlet_text '需要 Apple 芯片。' 'Apple silicon is required.')"
+case "$(uname -m)" in
+  arm64) VM_ARCH=arm64 ;;
+  x86_64) VM_ARCH=amd64 ;;
+  *) fail "Unsupported host architecture" ;;
+esac
 macos_major="$(sw_vers -productVersion | cut -d. -f1)"
-[[ "${macos_major}" =~ ^[0-9]+$ && "${macos_major}" -ge 26 ]] || \
-  fail "$(tunlet_text '需要 macOS 26 或更高版本。' 'macOS 26 or later is required.')"
+[[ "${macos_major}" =~ ^[0-9]+$ && "${macos_major}" -ge 13 ]] || \
+  fail "$(tunlet_text '需要 macOS 13 或更高版本。' 'macOS 13 or later is required.')"
 
-for command_name in container curl shasum; do
+required_commands="curl shasum"
+if [[ "${TUNLET_RUNTIME}" == microvm ]]; then
+  required_commands="${required_commands} mksquashfs zstd swiftc"
+else
+  required_commands="${required_commands} container"
+fi
+for command_name in ${required_commands}; do
   command -v "${command_name}" >/dev/null 2>&1 || {
+    if [[ "${command_name}" == mksquashfs || "${command_name}" == zstd ]]; then
+      fail "$(tunlet_text '缺少打包工具，请先运行：brew install squashfs zstd' 'Missing packaging tools. Run: brew install squashfs zstd')"
+    fi
     if [[ "${command_name}" == "container" ]]; then
       fail "$(tunlet_text '缺少 Apple Container，请从 https://github.com/apple/container/releases/latest 安装。' 'Apple Container is missing. Install it from https://github.com/apple/container/releases/latest')"
     fi
@@ -70,6 +87,8 @@ for command_name in container curl shasum; do
   }
 done
 
+source "${ROOT_DIR}/scripts/lib/state-lock.sh"
+tunlet_state_lock "$0" "$@"
 tunlet_ui_title "准备运行环境" "Prepare runtime"
 if ! "${ROOT_DIR}/scripts/build-credentials.sh"; then
   tunlet_ui_warn "无法安装钥匙串集成，仍可手动输入密码。" \
@@ -142,12 +161,29 @@ prepare_package() {
 
 [[ "$#" -le 1 ]] || fail "$(tunlet_text "用法：${SETUP_COMMAND} [ARM64 安装包路径]" "Usage: ${SETUP_COMMAND} [ARM64 package path]")"
 
-if ! container system status >/dev/null 2>&1; then
+if [[ "${TUNLET_RUNTIME}" == microvm && -s "${STATE_DIR}/microvm/rootfs.sqsh" && \
+      -s "${STATE_DIR}/microvm/vmlinux" ]]; then
+  read -r -p "$(tunlet_ui_prompt 'MicroVM 运行文件已存在，是否重新构建？[y/N] ' 'MicroVM runtime exists. Rebuild it? [y/N] ')" rebuild
+  case "${rebuild:-n}" in
+    y|Y|yes|YES) ;;
+    *)
+      bash "${ROOT_DIR}/scripts/build-vm-runner.sh"
+      print_completion
+      exit 0
+      ;;
+  esac
+fi
+
+if [[ "${VM_ARCH}" == amd64 && "$#" == 0 ]]; then
+  fail "$(tunlet_text 'Intel Mac 请提供机构的 Linux AMD64 安装包路径。' 'On Intel Macs, supply your institution’s Linux AMD64 package path.')"
+fi
+
+if [[ "${TUNLET_RUNTIME}" != microvm ]] && ! container system status >/dev/null 2>&1; then
   container system start
   STARTED_SYSTEM=1
 fi
 
-if container image list | awk \
+if [[ "${TUNLET_RUNTIME}" != microvm ]] && container image list | awk \
   '$1 == "tunlet-runtime" && $2 == "local-arm64" { found = 1 } END { exit !found }'; then
   read -r -p "$(tunlet_ui_prompt 'Tunlet 镜像已存在，是否重新构建？[y/N] ' 'A Tunlet image already exists. Rebuild it? [y/N] ')" rebuild
   case "${rebuild:-n}" in
@@ -183,6 +219,20 @@ if [[ -z "${package_source}" ]]; then
 fi
 
 prepare_package "${package_source}"
+
+if [[ "${TUNLET_RUNTIME}" == microvm ]]; then
+  if [[ -z "${MICROVM_ASSETS}" ]]; then
+    [[ -n "${TEMP_DIR}" ]] || TEMP_DIR="$(mktemp -d "${TEMP_ROOT}/tunlet-setup.XXXXXX")"
+    MICROVM_ASSETS="${TEMP_DIR}/assets"
+    mkdir -p "${MICROVM_ASSETS}"
+    for file in "vmlinux-${VM_ARCH}" "tunlet-base-${VM_ARCH}.tar.zst" "SHA256SUMS-${VM_ARCH}.txt"; do
+      curl --fail --location --retry 2 "${MICROVM_BASE_URL}/${file}" --output "${MICROVM_ASSETS}/${file}"
+    done
+  fi
+  bash "${ROOT_DIR}/scripts/setup-microvm.sh" "${MICROVM_ASSETS}" "${PACKAGE_PATH}"
+  print_completion
+  exit 0
+fi
 
 if container image list | awk \
   '$1 == "rust" && $2 == "1-bookworm" { found = 1 } END { exit !found }'; then

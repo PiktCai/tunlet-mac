@@ -1,13 +1,13 @@
 # 移植思路
 
-Tunlet 当前只支持 Apple Silicon Mac、Apple Container 和 aTrust。下面描述的是可供 fork 复用的设计思路，不是兼容列表或开发路线图。
+Tunlet 当前以 Apple Silicon Mac、Virtualization.framework 和 aTrust 为验证目标。下面描述的是可供 fork 复用的设计思路，不是兼容列表或开发路线图。
 
 ## 可以复用的部分
 
 Tunlet 把厂商客户端放进独立的 Linux 环境，在容器内建立 TUN 隧道，再向宿主机提供只监听回环地址的 SOCKS5 代理。这个模式并不专属于 aTrust，可复用的部分包括：
 
-- Apple Container 的镜像构建和生命周期管理
-- 容器所需的网络能力、端口映射和凭据临时传递
+- 开源底座与本地安装包合并的构建方式
+- 虚拟机生命周期、vsock 转发和凭据临时传递
 - `install`、`setup`、`start`、`status`、`stop`、`reclaim` 和 `uninstall` 命令结构
 - 宿主机应用通过本地 SOCKS5 使用远程网络的方式
 
@@ -17,7 +17,7 @@ Tunlet 把厂商客户端放进独立的 Linux 环境，在容器内建立 TUN �
 
 - `scripts/init-runtime.sh`：提取安装包并整理运行依赖
 - `scripts/supervisor.rs`：登录、MFA、进程管理和连接状态
-- `scripts/Containerfile`：运行库、文件布局和启动入口
+- `scripts/build-microvm-base.sh`、`scripts/vm-init.sh`：运行库、文件布局和启动入口
 - `scripts/test-runtime.sh`：针对目标客户端的冒烟测试
 
 适配前应确认目标客户端具备可用的 Linux 构建、能在无桌面环境完成认证、允许创建 TUN 或等价网络接口，并且许可条款允许本地提取和运行。缺少其中任何一项，都可能需要完全不同的实现。
@@ -30,7 +30,7 @@ Tunlet 把厂商客户端放进独立的 Linux 环境，在容器内建立 TUN �
 
 ## 其他宿主系统
 
-Tunlet 使用的 `container` CLI 官方支持 Apple Silicon 与 macOS 26 及更高版本，参见 [Apple Container 要求](https://github.com/apple/container/blob/main/README.md#requirements)。将同一思路带到 Linux 或 Windows，需要改用其他容器或虚拟化运行时，并重新处理 TUN、路由、DNS、端口映射和权限模型；这属于移植工程，而不是修改一个配置项。
+宿主机通过 Virtualization.framework 启动 Linux，接口经 vsock 暴露到回环地址。移植到 Linux 或 Windows，需要替换宿主机启动器，并重新验证 TUN、路由、DNS、端口转发和权限模型，参见 [MicroVM 架构](microvm-architecture.md)。
 
 ## 安全与许可边界
 

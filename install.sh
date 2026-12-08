@@ -56,7 +56,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 [[ "$(uname -s)" == "Darwin" ]] || fail "$(text '需要 macOS。' 'macOS is required.')"
-[[ "$(uname -m)" == "arm64" ]] || fail "$(text '需要 Apple 芯片。' 'Apple silicon is required.')"
+[[ "$(uname -m)" == "arm64" || "$(uname -m)" == "x86_64" ]] || fail "Unsupported host architecture"
 command -v curl >/dev/null 2>&1 || fail "$(text '缺少 curl。' 'curl is required.')"
 command -v tar >/dev/null 2>&1 || fail "$(text '缺少 tar。' 'tar is required.')"
 

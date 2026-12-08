@@ -7,17 +7,18 @@
 Tunlet 需要以下条件：
 
 - Apple 芯片 Mac
-- macOS 26 或更高版本
+- macOS 13 或更高版本
 - 可用的 aTrust 账号
 - aTrust 服务器地址，也就是平时登录官方客户端时使用的地址
 - 能接收短信验证码的手机
 
 点开屏幕左上角的苹果菜单，选择“关于本机”，可以看到芯片和 macOS 版本。
 
-Tunlet 还需要 [Apple Container](https://github.com/apple/container/releases/latest)。已经安装 Homebrew 的用户可以在终端运行：
+先安装命令行编译工具和镜像打包工具：
 
 ```bash
-brew install container
+xcode-select --install
+brew install squashfs zstd
 ```
 
 ## 让 AI Agent 帮你安装
@@ -28,7 +29,7 @@ brew install container
 请帮我在这台 Mac 上安装并检查 Tunlet，项目地址是：
 https://github.com/PiktCai/tunlet-mac
 
-请按项目 README 的 one-liner 安装方式操作。开始前确认这是 Apple 芯片 Mac，系统为 macOS 26 或更高版本，并检查 Apple Container 是否已经安装。不要关闭或修改我现有的代理软件、系统代理和 Clash 配置。
+请按当前分支 README 的安装方式操作。开始前确认这是 Apple 芯片 Mac，系统为 macOS 13 或更高版本，并检查 Swift、SquashFS 和 zstd 工具是否齐全。不要关闭或修改我现有的代理软件、系统代理和 Clash 配置。
 
 需要输入 aTrust 服务器、账号、密码或短信验证码时，请暂停并让我自己输入，不要要求我把密码或验证码发到聊天里。安装后检查 tunlet status，但不要自行运行 reclaim 或 uninstall。最后告诉我如何把官方 Tunlet YAML 链接作为 Clash 配置订阅导入。
 ```
@@ -108,7 +109,7 @@ tunlet status
 
 更新程序时，重新运行安装 one-liner。账号设置和钥匙串密码会保留。
 
-如果只是暂时需要腾出约 1.4 GB 的镜像空间，可以运行：
+如果只是暂时需要腾出约 150 MB 的运行文件空间，可以运行：
 
 ```bash
 tunlet reclaim
@@ -124,10 +125,10 @@ tunlet uninstall
 
 ## 只使用一次，不安装命令
 
-这个方式适合熟悉 Git 和终端的用户。它不会把 `tunlet` 命令安装到用户目录，程序文件和本地状态都留在源码文件夹中。运行镜像仍由 Apple Container 保存，执行源码目录中的卸载命令后会一并删除。
+这个方式不会安装全局命令，程序、运行文件和本地状态都留在源码文件夹中。
 
 ```bash
-git clone https://github.com/PiktCai/tunlet-mac.git
+git clone --branch main https://github.com/PiktCai/tunlet-mac.git
 cd tunlet-mac
 ./tunlet setup
 ./tunlet start
@@ -140,6 +141,6 @@ cd tunlet-mac
 ./tunlet uninstall
 ```
 
-确认清理完成后，可以删除 `tunlet-mac` 文件夹。不要同时使用长期安装模式和源码模式，它们会共用同一个运行镜像。
+确认清理完成后，可以删除 `tunlet-mac` 文件夹。不要同时连接长期安装模式和源码模式，它们使用相同的本机端口。
 
 遇到安装失败、无法登录或目标网站打不开时，请查看[原理与排障](troubleshooting.md)。

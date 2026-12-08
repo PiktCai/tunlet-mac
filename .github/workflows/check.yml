@@ -13,11 +13,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Check shell syntax
-        run: bash -n tunlet install.sh scripts/*.sh scripts/lib/*.sh
+        run: |
+          for script in tunlet install.sh scripts/*.sh scripts/lib/*.sh; do
+            bash -n "${script}"
+          done
+          sh -n scripts/vm-init.sh
       - name: Check Clash configuration
         run: ./scripts/test-config.sh
       - name: Check CLI behavior
         run: ./scripts/test-cli.sh
+      - name: Check MicroVM rootfs output transactions
+        run: bash scripts/test-rootfs-assembly.sh
+      - name: Check MicroVM lifecycle safety
+        run: bash scripts/test-microvm-lifecycle.sh
       - name: Run supervisor unit tests
         run: |
           rustc --edition=2021 --test scripts/supervisor.rs -o /tmp/tunlet-tests
@@ -31,3 +39,7 @@ jobs:
         run: |
           swiftc -parse-as-library -typecheck \
             Sources/TunletCredentials/main.swift
+      - name: Check MicroVM runner build and arguments
+        run: bash scripts/test-vm-runner.sh
+      - name: Check macOS uninstall boundaries
+        run: bash scripts/test-microvm-lifecycle.sh

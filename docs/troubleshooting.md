@@ -2,19 +2,19 @@
 
 ## 运行结构
 
-Apple Container 提供 Linux ARM64 运行环境和 TUN 网络能力。Rust supervisor 调用 aTrust SDK，管理登录、短信验证、Core、Xtunnel 和 SOCKS5 服务。应用程序通过 `127.0.0.1:11080` 进入隧道。
+Virtualization.framework 提供 Linux 虚拟机与 TUN 网络环境。Rust supervisor 调用 aTrust SDK，管理登录、短信验证、Core、Xtunnel 和 SOCKS5 服务。vsock 将接口转发到宿主机回环地址，应用程序通过 `127.0.0.1:11080` 进入隧道。
 
-SOCKS5 只在隧道连接成功后可用。停止脚本会通知 supervisor 断开连接，再停止容器。
+SOCKS5 只在隧道连接成功后可用。停止脚本会通知 supervisor 断开连接，再停止虚拟机。
 
 ## 镜像构建
 
 构建脚本从官方 ARM64 `.deb` 中提取运行文件，并完成以下处理：
 
-- 移除桌面 UI、Electron 资源和无关组件
-- 补齐 Linux 动态库
+- 与已校验的开源运行底座合并，补齐 Linux 动态库
 - 使用系统 `libstdc++`
 - 加入 `fake-getlogin` 兼容层
-- 编译 Rust supervisor
+- 使用预编译的 Rust supervisor 和 vsock 桥接器
+- 构建只读 SquashFS，运行时将写入目录挂载到内存
 
 官方安装包只作为本地构建输入，不会进入 Git 仓库或生成的源码发行包。
 
@@ -33,13 +33,13 @@ SOCKS5 只在隧道连接成功后可用。停止脚本会通知 supervisor 断�
 
 本地安装包可以是 `.deb`，也可以是包含 `aTrustInstaller_arm64.deb` 的 `.zip`。
 
-### 找不到 `container`
+### 缺少打包工具或 Swift
 
-确认 Apple Container 已安装：
+安装所需工具后重试：
 
 ```bash
-container --version
-container system status
+xcode-select --install
+brew install squashfs zstd
 ```
 
 ### 找不到镜像
@@ -81,15 +81,15 @@ tunlet install
 
 通过 `tunlet credentials status` 检查当前账号是否保存了密码。Touch ID 被取消、锁定或不可用时，Tunlet 会回退到手动输入密码；不会绕过系统认证。
 
-### Apple Container 占用空间较大
+### 查看磁盘占用
 
-查看 Apple Container 的磁盘占用：
+查看已安装运行文件的磁盘占用：
 
 ```bash
-container system df
+du -sh "$HOME/Library/Application Support/Tunlet/state/microvm"
 ```
 
-Tunlet 使用 `container run --rm`，停止后不会保留运行容器。本机实测中，OCI 压缩数据约 100 MB，解包后的 Tunlet 镜像快照约 1.4 GB；Apple Container 的基础组件另占约 1.5 GB。实际大小随 Apple Container 和 aTrust 版本变化，不能只按压缩镜像估算。
+新后端直接挂载压缩文件，没有解包快照。运行时的可写目录在内存中，停止后释放。安装器留下的内核和根文件系统约 150 MB，实际大小随构建变化。
 
 只想临时腾出 Tunlet 镜像空间，同时保留命令、账号设置和钥匙串密码：
 
@@ -98,9 +98,19 @@ tunlet reclaim --dry-run
 tunlet reclaim
 ```
 
-下次使用前运行 `tunlet install` 重新构建镜像。不使用时，`tunlet stop` 会停止容器，并在没有其他运行容器时关闭 Apple Container 后台服务。
+下次使用前运行 `tunlet install` 恢复运行文件。不使用时，`tunlet stop` 会释放虚拟机及其内存。
 
-完整删除本项目时，可以运行 `tunlet uninstall`。该命令会删除已安装命令、程序、运行数据和钥匙串密码，但不会卸载 Apple Container，也不会清理其他项目的容器或镜像。
+完整删除本项目时，可以运行 `tunlet uninstall`。该命令会删除已安装命令、程序、运行数据和钥匙串密码。
+
+### 虚拟机无法启动
+
+运行 `tunlet status`，然后查看本次日志：
+
+```bash
+tail -n 80 "$HOME/Library/Application Support/Tunlet/state/vm.log"
+```
+
+源码模式的日志位于 `.local/vm.log`。端口被占用时，先停止另一个 Tunlet 会话。若内核与镜像不匹配，应重新准备运行文件，不要替换成任意容器内核。
 
 ## 已知限制
 
