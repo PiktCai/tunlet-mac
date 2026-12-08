@@ -120,3 +120,7 @@ tail -n 80 "$HOME/Library/Application Support/Tunlet/state/vm.log"
 - 支持账号密码和短信验证码，其他认证方式尚未实现。
 - aTrust 升级后可能需要重新验证兼容性。
 - SOCKS5 不支持 UDP 转发。
+
+### 开源底座下载缓慢
+
+安装器默认同时探测 GitHub 和 Gitee 的已校验清单，选择响应更快的来源；下载失败会尝试另一可用来源。两者均需匹配程序内置的 SHA-256 校验值。CLI 用户可以临时设置 `TUNLET_DOWNLOAD_SOURCE=github` 或 `gitee` 指定来源。

@@ -19,6 +19,10 @@ PACKAGE_PATH=""
 TUNLET_RUNTIME="${TUNLET_RUNTIME:-microvm}"
 MICROVM_ASSETS="${TUNLET_MICROVM_ASSETS:-}"
 MICROVM_BASE_URL="https://github.com/PiktCai/tunlet-mac/releases/download/microvm-base-v2"
+MICROVM_GITEE_URL="https://gitee.com/pikt/tunlet-mac/releases/download/microvm-base-v2"
+# Pin the original GitHub release's manifest SHA-256, independently of either mirror.
+MICROVM_MANIFEST_ARM64="7f23f6d91ca4f87de30db4b071800894a88c0ab88181b16fa4b3c6ae4c119a4b"
+MICROVM_MANIFEST_AMD64="c0a72b95f830e1d2ee45c7123f47efc686b769b175e486100cc3bc5db35b397a"
 if [[ -n "${TUNLET_INSTALL_ROOT:-}" ]]; then
   SETUP_COMMAND="tunlet install"
 else
@@ -225,9 +229,12 @@ if [[ "${TUNLET_RUNTIME}" == microvm ]]; then
     [[ -n "${TEMP_DIR}" ]] || TEMP_DIR="$(mktemp -d "${TEMP_ROOT}/tunlet-setup.XXXXXX")"
     MICROVM_ASSETS="${TEMP_DIR}/assets"
     mkdir -p "${MICROVM_ASSETS}"
-    for file in "vmlinux-${VM_ARCH}" "tunlet-base-${VM_ARCH}.tar.zst" "SHA256SUMS-${VM_ARCH}.txt"; do
-      curl --fail --location --retry 2 "${MICROVM_BASE_URL}/${file}" --output "${MICROVM_ASSETS}/${file}"
-    done
+    source "${ROOT_DIR}/scripts/lib/download-base.sh"
+    case "$VM_ARCH" in
+      arm64) manifest_digest="$MICROVM_MANIFEST_ARM64" ;;
+      amd64) manifest_digest="$MICROVM_MANIFEST_AMD64" ;;
+    esac
+    tunlet_download_verified_base "$VM_ARCH" "$MICROVM_ASSETS" "$manifest_digest" "$MICROVM_BASE_URL" "$MICROVM_GITEE_URL"
   fi
   bash "${ROOT_DIR}/scripts/setup-microvm.sh" "${MICROVM_ASSETS}" "${PACKAGE_PATH}"
   print_completion
