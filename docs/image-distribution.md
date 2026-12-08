@@ -1,45 +1,39 @@
-# 镜像分发
+# 运行文件分发
 
-Apple Container 使用 OCI 镜像格式，可以直接连接 Docker Hub、GitHub Container Registry 等标准仓库。它支持登录、打标签、推送和拉取镜像，操作方式与 Docker 类似。
+MicroVM 不依赖 OCI 仓库。公开发行物分为两部分：
 
-本项目没有发布公共运行镜像。最终镜像包含深信服 aTrust 的闭源文件，目前没有取得公开再分发这些文件的授权。仓库中的 MIT 许可证只覆盖本项目和上游开源代码，不覆盖 aTrust 本身。
+- `vmlinux-<arch>`：Linux 内核。
+- `tunlet-base-<arch>.tar.zst`：开源动态库、supervisor、vsock 桥接器和启动脚本。
+
+安装器按 SHA-256 校验它们，再与用户提供或从官方 CDN 下载的 aTrust 安装包合并，生成本机的 `rootfs.sqsh`。公开底座不包含深信服文件，最终运行镜像不会公开上传。
 
 ## 在自己的设备间迁移
 
-如果所在机构的许可允许，可以把本地镜像存入自己的私有 OCI 仓库。下面以 GitHub Container Registry 为例：
+许可允许且芯片架构相同时，可以复制已经组装的运行文件：
 
-```bash
-export GHCR_USER="你的 GitHub 用户名"
-export GHCR_TOKEN="具有 packages 权限的令牌"
-
-printf '%s' "${GHCR_TOKEN}" | \
-  container registry login ghcr.io \
-    --username "${GHCR_USER}" \
-    --password-stdin
-
-container image tag \
-  tunlet-runtime:local-arm64 \
-  "ghcr.io/${GHCR_USER}/tunlet-mac:2.5.16.20-arm64"
-
-container image push --platform linux/arm64 \
-  "ghcr.io/${GHCR_USER}/tunlet-mac:2.5.16.20-arm64"
+```text
+~/Library/Application Support/Tunlet/state/microvm/
+  vmlinux
+  rootfs.sqsh
 ```
 
-另一台 Apple Silicon Mac 登录同一个仓库后即可拉取：
+另一台设备仍需安装 Tunlet 命令及宿主机启动器。账号设置与钥匙串密码应单独配置。不要复制会话令牌、临时凭据或运行日志。
+
+## 维护者构建
+
+[Build MicroVM Base](../.github/workflows/build-microvm-base.yml) 支持手动构建 ARM64 和 AMD64 底座。默认只上传 CI 产物；显式选择 `publish` 才会创建配套发行版，已有发行版不会被覆盖。
+
+本地 Linux 构建使用同一组脚本：
 
 ```bash
-container image pull --platform linux/arm64 \
-  "ghcr.io/${GHCR_USER}/tunlet-mac:2.5.16.20-arm64"
-
-container image tag \
-  "ghcr.io/${GHCR_USER}/tunlet-mac:2.5.16.20-arm64" \
-  tunlet-runtime:local-arm64
+bash scripts/build-microvm-base.sh dist
+bash scripts/build-vm-kernel.sh linux-source.tar.xz dist
 ```
 
-GitHub Container Registry 首次推送的包默认是私有的。公开前应先确认自己拥有 aTrust 二进制文件的再分发权。
+同架构的 CI 产物需要放入同一目录，包括 `SHA256SUMS-<arch>.txt`。维护者可用本地产物验证源码模式：
 
-参考资料：
+```bash
+TUNLET_MICROVM_ASSETS=/absolute/path/to/assets ./tunlet setup /absolute/path/to/aTrust.deb
+```
 
-- [Apple Container 镜像与仓库命令](https://github.com/apple/container/blob/main/docs/command-reference.md#image-management)
-- [Apple Container 发布镜像教程](https://github.com/apple/container/blob/main/docs/tutorials/start-here.md#publish-the-web-server-image)
-- [GitHub Container Registry 文档](https://docs.github.com/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+一般用户使用 README 中的安装入口即可。

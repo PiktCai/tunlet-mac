@@ -1,6 +1,9 @@
 # Project Maintenance Rules
 
-- The supported host environment is Apple silicon on macOS 26 or later with Apple Container.
+- The default backend is Virtualization.framework on macOS 13 or later. Apple silicon is the primary validation target; Intel requires a matching local AMD64 aTrust package and separate hardware validation.
+- Keep the Apple Container backend available only as an explicit development fallback; normal MicroVM setup, start, status, stop, reclaim, and uninstall must work without the container CLI.
+- MicroVM runtime assets live under the state directory's `microvm/`; the signed runner lives under `bin/`. Guest writes must use tmpfs and credentials must be removed from the host after the supervisor loads them.
+- Publish only the open-source base and kernel. The base release tag in setup.sh and the publishing workflow must match and must not be overwritten after publication.
 - Use `Tunlet` for the project name and `tunlet` for commands, images, containers, runtime directories, and temporary file prefixes.
 - Scripts manage only the aTrust runtime. They must not modify the system proxy or third-party proxy clients.
 - The installed application lives under `~/Library/Application Support/Tunlet`; the user command lives at `~/.local/bin/tunlet`.
@@ -11,7 +14,7 @@
 - Credential reads require Touch ID by default. Automatic reads must require an explicit user choice.
 - Current product support is limited to aTrust. `docs/porting.md` describes fork ideas only and is not a compatibility promise or roadmap.
 - Never commit aTrust installers, runtime images, accounts, passwords, verification codes, tokens, logs, or local state.
-- Keep the official download URL in the setup entry point with its pinned version, byte size, and SHA-256. Image builds must accept only a local ARM64 `.deb`.
+- Keep the official ARM64 download URL in the setup entry point with its pinned version and SHA-256. Assembly must accept only a local architecture-matched `.deb` and verify downloaded base assets before use.
 - Preserve the MIT attribution for `HomoLand/atrust-lite-gateway` and the source notice for `fake-getlogin`.
 - Installation must remove package downloads, build inputs, compiler output, builder state, and build-only images that did not exist before the build.
 - Uninstall may delete only Tunlet-owned paths and resources. Shared Apple Container infrastructure requires an explicit user choice.
@@ -21,6 +24,8 @@
 - Recheck the official package version, URL, byte size, and SHA-256 after changing setup.
 - Run the Rust supervisor unit tests on Linux after changing the supervisor.
 - Compile the credential helper and test temporary credential save, authenticated read, and exact deletion on macOS after changing it.
-- Run `./scripts/test-runtime.sh` after changing runtime extraction or image construction.
+- Run `./scripts/test-runtime.sh` after changing legacy container runtime extraction or image construction. MicroVM changes require the native boot and smoke checks below.
+- Run `bash scripts/test-rootfs-assembly.sh` and `bash scripts/test-microvm-lifecycle.sh` after MicroVM packaging or lifecycle changes, on macOS and Linux.
+- Run `bash scripts/test-vm-runner.sh` on macOS after runner changes. Validate a real VM boot, DHCP lease, authenticated vsock API, login, SOCKS request, and stop before claiming backend parity.
 - Keep the README concise, in Chinese, and aligned with actual behavior.
 - Keep `docs/getting-started.md` suitable for non-technical users and AI-assisted installation; move implementation detail to the README or troubleshooting guide.

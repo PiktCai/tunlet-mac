@@ -12,22 +12,24 @@
 
 ## 整体结构
 
+> 本分支的安装和启停命令已接入 MicroVM。在 Apple Silicon、macOS 27 上已验证真实 VM 启动、DHCP、API 和 SOCKS/DNS/TLS，以及模拟的登录与短信交互；真实账号登录仍待用户验证。macOS 13 为编译部署下限，Intel Mac 尚待实机验证。
+
 ```text
 Host (macOS 13+, arm64 / x86_64)
-├── tunlet-vm        (Swift + Virtualization.framework, ~2 MB)
+├── tunlet-vm        (Swift + Virtualization.framework, ~150 KB)
 │   ├── 127.0.0.1:54680 ──(virtio-vsock)──▶ Guest: vsock-bridge ──▶ 127.0.0.1:54680 (helper API)
 │   ├── 127.0.0.1:11080 ──(virtio-vsock)──▶ Guest: vsock-bridge ──▶ 127.0.0.1:1080  (SOCKS5)
 │   ├── virtiofs (ro)   ──────────────────▶ Guest: /run/tunlet-secrets
 │   └── VZNATNetwork    ──────────────────▶ Guest: eth0 (DHCP) ──▶ aTrust tun0 ──▶ 受保护资源
-├── vmlinux          (精简 Linux 内核, ~15 MB)
-└── rootfs.sqsh      (只读 SquashFS, ~110 MB；运行时可写目录全部挂载 tmpfs，关机即焚)
+├── vmlinux          (Linux 内核，当前 ARM64 构建约 62 MiB)
+└── rootfs.sqsh      (只读 SquashFS，约 84 MiB；运行时写入 tmpfs，停止后释放)
 ```
 
 ## 为什么把“开源底座”与“闭源 `.deb`”拆开
 
 为了在不分发深信服闭源二进制的前提下，让用户本机**无需安装 Docker 或 Apple Container** 就能构建 `rootfs.sqsh`：
 
-1. **CI 构建开源底座（参考 `docs/workflows/build-microvm-base.yml`）**：在 GitHub Actions 中针对 `arm64` 和 `amd64` 分别构建：
+1. **CI 构建开源底座（参考 [构建流程](../.github/workflows/build-microvm-base.yml)）**：在 GitHub Actions 中针对 `arm64` 和 `amd64` 分别构建：
    - 精简内核 `vmlinux-<arch>`（仅开启 `TUN`、`virtio-blk`、`virtio-net`、`virtio-vsock`、`virtio-fs`、`squashfs`、`netfilter`）
    - 开源运行底座 `tunlet-base-<arch>.tar.zst`（包含 `tunlet-supervisor`、`vsock-bridge`、`fake-getlogin.so`、`vm-init.sh`、精简 `busybox/ip/iptables` 及 Debian 基础运行库，**不含任何深信服文件**）
 2. **本机秒级拼装（`scripts/assemble-rootfs.sh`）**：用户本机直接用 `ar` + `tar` 解包官方 `.deb`，把 `resources/{bin,lib}` 合并进开源底座后，用 `mksquashfs` 压成只读 `rootfs.sqsh`。
