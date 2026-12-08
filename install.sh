@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SOURCE_URL="${TUNLET_SOURCE_URL:-https://codeload.github.com/PiktCai/tunlet-mac/tar.gz/refs/heads/feat/microvm-runtime}"
+SOURCE_URL="${TUNLET_SOURCE_URL:-https://codeload.github.com/PiktCai/tunlet-mac/tar.gz/refs/heads/main}"
 TEMP_ROOT="${TMPDIR:-/tmp}"
 TEMP_ROOT="${TEMP_ROOT%/}"
 TEMP_DIR=""

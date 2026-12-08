@@ -38,13 +38,13 @@ brew install squashfs zstd
 复制下面一行到终端：
 
 ```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/PiktCai/tunlet-mac/feat/microvm-runtime/install.sh)"
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/PiktCai/tunlet-mac/main/install.sh)"
 ```
 
 默认使用中文。需要英文界面时运行：
 
 ```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/PiktCai/tunlet-mac/feat/microvm-runtime/install.sh)" -- --lang en
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/PiktCai/tunlet-mac/main/install.sh)" -- --lang en
 ```
 
 安装器会把源码下载到临时目录，将程序安装到 `~/Library/Application Support/Tunlet`，并在 `~/.local/bin` 创建 `tunlet` 命令；结束后删除下载和构建临时文件，不保留仓库副本，也不需要 `sudo`。希望先审阅脚本时，可直接查看仓库中的 [install.sh](install.sh)。
@@ -54,7 +54,7 @@ brew install squashfs zstd
 也可以克隆仓库后安装：
 
 ```bash
-git clone --branch feat/microvm-runtime https://github.com/PiktCai/tunlet-mac.git
+git clone --branch main https://github.com/PiktCai/tunlet-mac.git
 cd tunlet-mac
 ./tunlet install
 ```
@@ -64,7 +64,7 @@ cd tunlet-mac
 只想临时使用、不安装全局命令，可以在源码目录运行：
 
 ```bash
-git clone --branch feat/microvm-runtime https://github.com/PiktCai/tunlet-mac.git
+git clone --branch main https://github.com/PiktCai/tunlet-mac.git
 cd tunlet-mac
 ./tunlet setup
 ./tunlet start

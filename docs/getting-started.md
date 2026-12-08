@@ -41,7 +41,7 @@ https://github.com/PiktCai/tunlet-mac
 打开“终端”，复制下面这一整行，粘贴后按回车：
 
 ```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/PiktCai/tunlet-mac/feat/microvm-runtime/install.sh)"
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/PiktCai/tunlet-mac/main/install.sh)"
 ```
 
 安装器会把 `tunlet` 命令放到当前用户的应用目录。下载源码和构建镜像时产生的临时文件会自动删除，不会在“下载”文件夹留下仓库副本。
@@ -128,7 +128,7 @@ tunlet uninstall
 这个方式不会安装全局命令，程序、运行文件和本地状态都留在源码文件夹中。
 
 ```bash
-git clone --branch feat/microvm-runtime https://github.com/PiktCai/tunlet-mac.git
+git clone --branch main https://github.com/PiktCai/tunlet-mac.git
 cd tunlet-mac
 ./tunlet setup
 ./tunlet start

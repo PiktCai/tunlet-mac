@@ -2,7 +2,7 @@ name: Build MicroVM Base
 
 on:
   push:
-    branches: [feat/microvm-runtime]
+    branches: [main]
     paths:
       - .github/workflows/build-microvm-base.yml
       - scripts/build-microvm-base.sh
