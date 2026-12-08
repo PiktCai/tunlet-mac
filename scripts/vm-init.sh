@@ -15,11 +15,14 @@ mountpoint_or_mount() {
   src="$2"
   dst="$3"
   opts="${4:-}"
+  if [ -r /proc/mounts ] && grep -qs " ${dst} " /proc/mounts; then
+    return 0
+  fi
   mkdir -p "${dst}"
   if [ -n "${opts}" ]; then
-    mount -t "${fstype}" -o "${opts}" "${src}" "${dst}" 2>/dev/null || true
+    mount -t "${fstype}" -o "${opts}" "${src}" "${dst}"
   else
-    mount -t "${fstype}" "${src}" "${dst}" 2>/dev/null || true
+    mount -t "${fstype}" "${src}" "${dst}"
   fi
 }
 
@@ -31,8 +34,18 @@ mountpoint_or_mount devpts devpts /dev/pts
 # Writable ephemeral layers over read-only SquashFS root
 mountpoint_or_mount tmpfs tmpfs /run "mode=0755"
 mountpoint_or_mount tmpfs tmpfs /tmp "mode=1777"
-mountpoint_or_mount tmpfs tmpfs /var/log "mode=0755"
-mountpoint_or_mount tmpfs tmpfs /var/tmp "mode=1777"
+# Preserve account and TLS configuration while allowing DHCP and aTrust writes.
+cp -a /etc /run/etc-seed
+mountpoint_or_mount tmpfs tmpfs /etc "mode=0755"
+cp -a /run/etc-seed/. /etc/
+rm -rf /run/etc-seed
+mountpoint_or_mount tmpfs tmpfs /var "mode=0755"
+mkdir -p /var/log /var/tmp /var/lib/dbus
+chmod 1777 /var/tmp
+cp /etc/machine-id /var/lib/dbus/machine-id
+mountpoint_or_mount tmpfs tmpfs /home "mode=0755"
+mkdir -p /home/sangfor
+chown 1234:1234 /home/sangfor
 mountpoint_or_mount tmpfs tmpfs /root "mode=0700"
 mountpoint_or_mount tmpfs tmpfs /usr/share/sangfor/.aTrust "mode=0755"
 
@@ -43,20 +56,14 @@ fi
 
 # Mount optional host secrets directory via virtiofs
 mkdir -p /run/tunlet-secrets
-if mount -t virtiofs -o ro tunlet-secrets /run/tunlet-secrets 2>/dev/null; then
-  if [ -f /run/tunlet-secrets/helper.env ]; then
-    export TUNLET_HELPER_ENV_FILE="/run/tunlet-secrets/helper.env"
-  fi
-fi
+mount -t virtiofs -o ro tunlet-secrets /run/tunlet-secrets
+test -f /run/tunlet-secrets/helper.env
+export TUNLET_HELPER_ENV_FILE="/run/tunlet-secrets/helper.env"
 
 # Bring up loopback and NAT interface
-ip link set lo up 2>/dev/null || true
-if ip link show eth0 >/dev/null 2>&1; then
-  ip link set eth0 up 2>/dev/null || true
-  if command -v udhcpc >/dev/null 2>&1; then
-    udhcpc -i eth0 -q -n -t 5 -T 2 >/dev/null 2>&1 || true
-  fi
-fi
+ip link set lo up
+ip link set eth0 up
+udhcpc -i eth0 -n -t 10 -T 2 -p /run/udhcpc.pid -s /opt/tunlet/udhcpc.sh
 
 # Forward host vsock ports to loopback helper API and SOCKS5
 if [ -x /opt/tunlet/vsock-bridge ]; then

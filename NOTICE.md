@@ -14,7 +14,11 @@
 
 - 来源：<https://github.com/docker-easyconnect/docker-easyconnect/tree/master/fake-getlogin>
 - 许可：WTFPL
-- 用途：为无桌面会话的容器环境提供 `getlogin` 兼容层
+- 用途：为无桌面会话的 Linux 环境提供 `getlogin` 兼容层
+
+## Linux 与开源运行底座
+
+Linux 内核按 GPL-2.0-only 分发，原始源码地址和构建配置随底座发行物提供。Debian 运行库和 BusyBox 等组件保留各自许可证；底座内的 `/usr/share/doc` 包含版权声明与软件包版本信息。本项目的 MIT 许可证不替代这些第三方许可证。
 
 ## 深信服 aTrust
 

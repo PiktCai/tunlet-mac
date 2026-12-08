@@ -989,7 +989,10 @@ impl Supervisor {
 
     fn sdk_mut(&mut self) -> Result<&mut Sdk, String> {
         if self.sdk.is_none() {
-            self.sdk = Some(Sdk::load(&self.cfg.sdk_path)?);
+            self.sdk = Some(Sdk::load(&self.cfg.sdk_path).map_err(|error| {
+                eprintln!("aTrust SDK load: {}", error);
+                error
+            })?);
         }
         Ok(self.sdk.as_mut().expect("sdk loaded"))
     }

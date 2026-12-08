@@ -6,6 +6,7 @@ usage() {
 Usage:
   init-runtime.sh --output-root <dir> --atrust-deb <aTrustInstaller.deb> --accept-upstream-license [--sha256 <hex>]
   init-runtime.sh --output-root <dir> --atrust-url <https-url> --accept-upstream-license [--sha256 <hex>]
+  init-runtime.sh --output-root <dir> --base-only
 
 This script runs only on the user's build/install host. It extracts the
 licensed upstream aTrust .deb locally and creates a Tunlet runtime root.
@@ -52,9 +53,14 @@ OUTPUT_ROOT=""
 ACCEPT_LICENSE=0
 KEEP_TEMP=0
 SKIP_DEPENDENCY_CHECK=0
+BASE_ONLY=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --base-only)
+      BASE_ONLY=1
+      shift
+      ;;
     --atrust-deb)
       [[ $# -ge 2 ]] || fail "--atrust-deb requires a path"
       ATRUST_DEB="$2"
@@ -97,12 +103,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ "${ACCEPT_LICENSE}" == "1" ]] || fail "pass --accept-upstream-license after confirming your aTrust license permits local extraction"
+[[ "${BASE_ONLY}" == 1 || "${ACCEPT_LICENSE}" == "1" ]] || fail "pass --accept-upstream-license after confirming your aTrust license permits local extraction"
 [[ -n "${OUTPUT_ROOT}" ]] || fail "--output-root is required"
 if [[ -n "${ATRUST_DEB}" && -n "${ATRUST_URL}" ]]; then
   fail "use only one of --atrust-deb or --atrust-url"
 fi
-if [[ -z "${ATRUST_DEB}" && -z "${ATRUST_URL}" ]]; then
+if [[ "${BASE_ONLY}" == 1 && -n "${ATRUST_DEB}${ATRUST_URL}" ]]; then
+  fail "--base-only cannot include an upstream package"
+fi
+if [[ "${BASE_ONLY}" != 1 && -z "${ATRUST_DEB}" && -z "${ATRUST_URL}" ]]; then
   fail "one of --atrust-deb or --atrust-url is required"
 fi
 
@@ -135,7 +144,9 @@ fi
 DEB_PATH="${WORK_DIR}/atrust-upstream.deb"
 EXTRACT_ROOT="${WORK_DIR}/extract"
 
-if [[ -n "${ATRUST_URL}" ]]; then
+if [[ "${BASE_ONLY}" == 1 ]]; then
+  :
+elif [[ -n "${ATRUST_URL}" ]]; then
   case "${ATRUST_URL}" in
     https://*) ;;
     *) fail "--atrust-url must use https" ;;
@@ -184,13 +195,17 @@ extract_deb() {
   esac
 }
 
-extract_deb "${DEB_PATH}" "${EXTRACT_ROOT}"
+if [[ "${BASE_ONLY}" != 1 ]]; then
+  extract_deb "${DEB_PATH}" "${EXTRACT_ROOT}"
+fi
 
 ATRUST_ROOT="${EXTRACT_ROOT}/usr/share/sangfor/aTrust"
 ATRUST_BIN="${ATRUST_ROOT}/resources/bin"
 ATRUST_LIB="${ATRUST_ROOT}/resources/lib"
-[[ -d "${ATRUST_ROOT}" ]] || fail "upstream package does not contain /usr/share/sangfor/aTrust"
-[[ -d "${ATRUST_BIN}" ]] || fail "upstream package does not contain aTrust resources/bin"
+if [[ "${BASE_ONLY}" != 1 ]]; then
+  [[ -d "${ATRUST_ROOT}" ]] || fail "upstream package does not contain /usr/share/sangfor/aTrust"
+  [[ -d "${ATRUST_BIN}" ]] || fail "upstream package does not contain aTrust resources/bin"
+fi
 
 rm -rf "${OUTPUT_ROOT}"
 install -d -m 0755 "${OUTPUT_ROOT}"
@@ -270,6 +285,20 @@ done < <(
   find "${ATRUST_BIN}" "${ATRUST_LIB}" \
     -type f \( -perm /111 -o -name '*.so' -o -name '*.so.*' \) -print 2>/dev/null || true
 )
+
+if [[ "${BASE_ONLY}" == 1 ]]; then
+  # Include vendor-independent GUI/SDK libraries and their transitive dependencies.
+  for library in libQt5Core.so.5 libQt5DBus.so.5 libQt5Gui.so.5 \
+      libQt5Network.so.5 libQt5Widgets.so.5 libdbus-1.so.3 libGL.so.1 \
+      libharfbuzz.so.0 libproxy.so.1 libwayland-client.so.0 libX11.so.6 \
+      libXtst.so.6 libssl.so.3 libcrypto.so.3 libdl.so.2 libpthread.so.0 \
+      librt.so.1 libutil.so.1 libresolv.so.2 libgio-2.0.so.0; do
+    path="$(ldconfig -p | awk -v name="$library" '$1 == name && !found { print $NF; found=1 }')"
+    [[ -n "$path" ]] || fail "base library not installed: $library"
+    copy_to_root "$path"
+    copy_elf_deps "$path"
+  done
+fi
 
 for bin in \
   /bin/sh \
@@ -545,11 +574,13 @@ for top_dir in bin lib sbin; do
   fi
 done
 
+if [[ "${BASE_ONLY}" != 1 ]]; then
 require_runtime_executable "${OUTPUT_ROOT}/usr/share/sangfor/aTrust/resources/bin/aTrustAgent"
 require_runtime_executable "${OUTPUT_ROOT}/usr/share/sangfor/aTrust/resources/bin/aTrustXtunnel-64"
 require_runtime_file "${OUTPUT_ROOT}/usr/share/sangfor/aTrust/resources/bin/libaTrustSDK.so"
 require_runtime_file "${OUTPUT_ROOT}/usr/share/sangfor/aTrust/resources/bin/plugins/aTrustCore/libaTrustCore.so"
 require_runtime_dir "${OUTPUT_ROOT}/usr/share/sangfor/aTrust/resources/bin/plugins/aTrustCore"
+fi
 
 verify_runtime_deps() {
   local runtime_ld_path missing
@@ -582,7 +613,7 @@ EOF
   fi
 }
 
-if [[ "${SKIP_DEPENDENCY_CHECK}" != "1" ]]; then
+if [[ "${BASE_ONLY}" != 1 && "${SKIP_DEPENDENCY_CHECK}" != "1" ]]; then
   verify_runtime_deps
 fi
 
