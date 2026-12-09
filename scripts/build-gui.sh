@@ -37,8 +37,8 @@ cat > "$OUTPUT/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Tunlet</string>
 <key>CFBundleIconFile</key><string>Tunlet.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.9</string>
-<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>0.1.10</string>
+<key>CFBundleVersion</key><string>11</string>
 <key>LSMinimumSystemVersion</key><string>$minimum</string>
 <key>LSUIElement</key><true/>
 </dict></plist>

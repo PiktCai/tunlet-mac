@@ -234,9 +234,22 @@ enum TunletMenuIcon {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             let bounds = NSRect(x: 1.5, y: 1.5, width: 15, height: 15)
             let circle = NSBezierPath(ovalIn: connected ? bounds : bounds.insetBy(dx: 0.7, dy: 0.7))
-            // The round throat opens into a gently widening, perspective passage.
+            // The passage meets the concentric inner circumference exactly.
+            // Both states retain the same 1.4-point outer ring.
+            let center = NSPoint(x: 9, y: 9)
+            let innerRadius: CGFloat = 7.5 - 1.4
+            let dx: CGFloat = 3.35, dy: CGFloat = -6
+            let ox: CGFloat = 11.15 - center.x, oy: CGFloat = 6 - center.y
+            let a = dx * dx + dy * dy
+            let b = 2 * (ox * dx + oy * dy)
+            let c = ox * ox + oy * oy - innerRadius * innerRadius
+            let t = (-b + sqrt(b * b - 4 * a * c)) / (2 * a)
+            let right = NSPoint(x: 11.15 + t * dx, y: 6 + t * dy)
+            let left = NSPoint(x: 2 * center.x - right.x, y: right.y)
+            let angle = atan2(right.y - center.y, right.x - center.x) * 180 / .pi
+
             let passage = NSBezierPath()
-            passage.move(to: NSPoint(x: connected ? 4.4 : 3.5, y: connected ? 3.7 : 0))
+            passage.move(to: connected ? left : NSPoint(x: 3.5, y: 0))
             passage.line(to: NSPoint(x: 6.85, y: 6.0))
             passage.curve(to: NSPoint(x: 6.4, y: 8.4),
                           controlPoint1: NSPoint(x: 6.45, y: 6.65),
@@ -250,11 +263,10 @@ enum TunletMenuIcon {
             passage.curve(to: NSPoint(x: 11.15, y: 6),
                           controlPoint1: NSPoint(x: 11.6, y: 7.55),
                           controlPoint2: NSPoint(x: 11.55, y: 6.65))
-            passage.line(to: NSPoint(x: connected ? 13.6 : 14.5, y: connected ? 3.7 : 0))
+            passage.line(to: connected ? right : NSPoint(x: 14.5, y: 0))
             if connected {
-                passage.curve(to: NSPoint(x: 4.4, y: 3.7),
-                              controlPoint1: NSPoint(x: 11.1, y: 2.5),
-                              controlPoint2: NSPoint(x: 6.9, y: 2.5))
+                passage.appendArc(withCenter: center, radius: innerRadius,
+                                  startAngle: angle, endAngle: -180 - angle, clockwise: true)
             }
             passage.close()
 
