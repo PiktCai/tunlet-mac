@@ -378,6 +378,12 @@ final class ConnectionModel: ObservableObject {
 
     func uninstallRuntime() {
         guard !busy else { return }
+        if FileManager.default.fileExists(atPath: state.appendingPathComponent("legacy-container-runtime").path) {
+            settingsFailed = true
+            settingsNotice = "检测到旧版容器运行环境，请先使用命令行版卸载。"
+            failed = true; message = settingsNotice
+            return
+        }
         if systemProxy.pending {
             toggleProxy()
             guard !proxyOwned else {

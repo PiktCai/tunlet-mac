@@ -4,7 +4,7 @@ Tunlet GUI 是菜单栏优先的独立 macOS 应用。与命令行版本共享�
 
 ## 安装与使用
 
-从 [GUI 预览发行版](https://github.com/PiktCai/tunlet-mac/releases/tag/v0.1.10) 下载 DMG。当前安装包使用本地临时签名，未经过 Apple 公证；最低系统版本及校验值见发行说明。不要安装来源不明的副本。
+从 [GUI 预览发行版](https://github.com/PiktCai/tunlet-mac/releases/tag/v0.1.11) 下载 DMG。当前安装包使用本地临时签名，未经过 Apple 公证；最低系统版本及校验值见发行说明。不要安装来源不明的副本。
 
 
 1. 打开 Tunlet DMG，将 `Tunlet.app` 拖入 Applications 并打开。

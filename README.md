@@ -20,7 +20,7 @@ Tunlet 从官方 Linux 安装包提取运行组件，在 macOS 原生虚拟机�
 
 适用于 Apple Silicon Mac。当前图形版为预览发行版，在 macOS 27 上测试；发行包的最低系统版本见 Release 说明。
 
-从 [GUI 预览发行版](https://github.com/PiktCai/tunlet-mac/releases/tag/v0.1.10) 下载 DMG，将 Tunlet 拖入“应用程序”。无需安装 Homebrew、Xcode 或其他代理客户端。
+从 [GUI 预览发行版](https://github.com/PiktCai/tunlet-mac/releases/tag/v0.1.11) 下载 DMG，将 Tunlet 拖入“应用程序”。无需安装 Homebrew、Xcode 或其他代理客户端。
 
 首次打开后依次下载运行环境、登录、选择密码保存方式。日常使用菜单栏图标连接或断开，默认随连接启用系统代理，断开时恢复原设置；高级用户可选择仅连接模式。
 

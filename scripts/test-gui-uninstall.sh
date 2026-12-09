@@ -34,6 +34,12 @@ if FAIL_KEYCHAIN=1 run; then exit 1; fi
 test -f "$TUNLET_STATE_DIR/microvm/rootfs.sqsh"
 if TUNLET_STATE_DIR="$HOME" run; then exit 1; fi
 test -f "$HOME/keep"
+# Do not erase the CLI's migration record for a legacy container.
+touch "$TUNLET_STATE_DIR/legacy-container-runtime"
+if run; then echo 'Legacy migration marker was discarded' >&2; exit 1; fi
+test -f "$TUNLET_STATE_DIR/legacy-container-runtime" || exit 1
+test -f "$TUNLET_STATE_DIR/microvm/rootfs.sqsh" || exit 1
+rm "$TUNLET_STATE_DIR/legacy-container-runtime"
 run
 test ! -e "$TUNLET_STATE_DIR"
 test ! -e "$root/.gui-setup.fixture"
