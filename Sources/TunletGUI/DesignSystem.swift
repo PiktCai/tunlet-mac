@@ -52,14 +52,14 @@ struct TunletIconBadge: View {
 struct TunletInsetGroup<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
-        GroupBox {
-            VStack(spacing: 0) { content }
-        }
+        VStack(spacing: 0) { content }
+            .padding(12)
+            .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
 struct TunletInsetDivider: View {
-    var leadingInset: CGFloat = 36
+    var leadingInset: CGFloat = 28
     var body: some View {
         Divider().padding(.leading, leadingInset)
     }
@@ -78,7 +78,6 @@ struct TunletInsetRow<Leading: View, Center: View, Trailing: View>: View {
             center.frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
-        .padding(.horizontal, 4)
         .padding(.vertical, verticalPadding)
         .frame(minHeight: minHeight)
     }
@@ -180,22 +179,49 @@ struct TunletCopyPill: View {
             NSPasteboard.general.setString(text, forType: .string)
             copied.trigger()
         } label: {
-            Label(copied.active ? "已复制" : "复制", systemImage: copied.active ? "checkmark" : "doc.on.doc")
+            Image(systemName: copied.active ? "checkmark" : "doc.on.doc")
+                .frame(width: 18)
+                .accessibilityLabel(copied.active ? "已复制" : "复制地址")
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .tunletSecondaryButton(controlSize: .small)
         .help("复制 \(text)")
     }
 }
 
+// Liquid Glass is reserved for controls rather than the content underneath.
+struct TunletActions<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) { content }
+            }
+        } else {
+            HStack(spacing: 8) { content }
+        }
+    }
+}
+
 extension View {
+    @ViewBuilder
     func tunletPrimaryButton(controlSize: ControlSize = .regular) -> some View {
-        self.buttonStyle(.borderedProminent).controlSize(controlSize)
+        if #available(macOS 26.0, *) {
+            self.buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(controlSize)
+        } else {
+            self.buttonStyle(.borderedProminent).controlSize(controlSize)
+        }
     }
+
+    @ViewBuilder
     func tunletSecondaryButton(controlSize: ControlSize = .regular) -> some View {
-        self.buttonStyle(.bordered).controlSize(controlSize)
+        if #available(macOS 26.0, *) {
+            self.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(controlSize)
+        } else {
+            self.buttonStyle(.bordered).controlSize(controlSize)
+        }
     }
+
     func tunletDestructiveButton(controlSize: ControlSize = .regular) -> some View {
-        self.buttonStyle(.bordered).foregroundStyle(TunletColor.danger).controlSize(controlSize)
+        self.tunletPrimaryButton(controlSize: controlSize).tint(TunletColor.danger)
     }
 }

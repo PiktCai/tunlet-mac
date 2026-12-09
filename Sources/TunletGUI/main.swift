@@ -15,7 +15,6 @@ final class ConnectionModel: ObservableObject {
     @Published var running = false
     @Published var message = "正在检查连接状态…"
     @Published var failed = false
-    @Published var licenseAccepted = false
     @Published var proxyOwned = false
     @Published var proxyMessage = ""
     @Published var transfer: ParallelProgress?
@@ -368,7 +367,7 @@ final class ConnectionModel: ObservableObject {
                 self.failed = task.terminationStatus != 0
                 if !self.failed {
                     self.server = ""; self.username = ""; self.password = ""; self.sms = ""
-                    self.licenseAccepted = false; self.saveMode = 1
+                    self.saveMode = 1
                     self.running = false; self.connected = false
                     self.proxyOwned = false; self.proxyMessage = ""
                     self.transfer = nil; self.cancellingSetup = false
@@ -519,8 +518,7 @@ struct ConnectionPanel: View {
                 ) {
                     if model.proxyOwned && !model.connected && !model.busy {
                         Button("恢复") { model.toggleProxy() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .tunletSecondaryButton(controlSize: .small)
                     }
                 }
             } else if model.busy || model.failed {
@@ -534,27 +532,27 @@ struct ConnectionPanel: View {
 
             primaryActionButton
 
-            HStack {
+            TunletActions {
                 Button { openSettings() } label: {
-                    Label("设置…", systemImage: "gearshape")
-                        .font(.system(size: 12, weight: .medium))
+                    Image(systemName: "gearshape")
+                        .accessibilityLabel("设置")
                 }
-                .buttonStyle(.borderless)
+                .tunletSecondaryButton(controlSize: .regular)
+                .help("设置")
                 .keyboardShortcut(",", modifiers: .command)
                 .foregroundStyle(.secondary)
 
                 Spacer()
 
-                Button("退出") { model.quit() }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
+                Button { model.quit() } label: {
+                    Image(systemName: "rectangle.portrait.and.arrow.right").accessibilityLabel("退出 Tunlet")
+                }
+                    .tunletSecondaryButton(controlSize: .regular)
+                    .help("退出 Tunlet")
                     .disabled(model.busy)
             }
-            .padding(.horizontal, 4)
-            .padding(.top, 2)
         }
-        .padding(12)
+        .padding(16)
         .frame(width: 316)
         .onAppear { model.refresh() }
     }
@@ -664,23 +662,24 @@ struct AuthenticationView: View {
                     .controlSize(.large)
                     .focused($focus)
 
-                HStack(spacing: 10) {
-                    Spacer()
-                    Button("取消") { model.cancelInput() }
-                        .keyboardShortcut(.cancelAction)
-                        .tunletSecondaryButton(controlSize: .regular)
-                    Button("继续") { model.submitPassword() }
-                        .keyboardShortcut(.defaultAction)
-                        .tunletPrimaryButton(controlSize: .regular)
-                        .frame(minWidth: 72)
+                TunletActions {
+                    Button { model.cancelInput() } label: {
+                        Text("取消").frame(maxWidth: .infinity)
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .tunletSecondaryButton(controlSize: .large)
+                    Button { model.submitPassword() } label: {
+                        Text("继续").frame(maxWidth: .infinity)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .tunletPrimaryButton(controlSize: .large)
                 }
-                .padding(.top, 2)
 
             case .sms:
                 authHero(
                     icon: "iphone",
                     title: "输入短信验证码",
-                    subtitle: displayHost.isEmpty ? "4–8 位数字" : "\(displayHost) · 4–8 位数字"
+                    subtitle: displayHost
                 )
 
                 TextField("验证码", text: $model.sms)
@@ -689,17 +688,18 @@ struct AuthenticationView: View {
                     .monospacedDigit()
                     .focused($focus)
 
-                HStack(spacing: 10) {
-                    Spacer()
-                    Button("取消") { model.cancelInput() }
-                        .keyboardShortcut(.cancelAction)
-                        .tunletSecondaryButton(controlSize: .regular)
-                    Button("验证") { model.submitSMS() }
-                        .keyboardShortcut(.defaultAction)
-                        .tunletPrimaryButton(controlSize: .regular)
-                        .frame(minWidth: 72)
+                TunletActions {
+                    Button { model.cancelInput() } label: {
+                        Text("取消").frame(maxWidth: .infinity)
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .tunletSecondaryButton(controlSize: .large)
+                    Button { model.submitSMS() } label: {
+                        Text("验证").frame(maxWidth: .infinity)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .tunletPrimaryButton(controlSize: .large)
                 }
-                .padding(.top, 2)
 
             case .save:
                 authHero(icon: "touchid", title: "保存密码到钥匙串？", subtitle: "")
@@ -719,14 +719,11 @@ struct AuthenticationView: View {
                 .labelsHidden()
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack {
-                    Spacer()
-                    Button("完成") { model.submitSave() }
-                        .keyboardShortcut(.defaultAction)
-                        .tunletPrimaryButton(controlSize: .regular)
-                        .frame(minWidth: 72)
+                Button { model.submitSave() } label: {
+                    Text("完成").frame(maxWidth: .infinity)
                 }
-                .padding(.top, 2)
+                .keyboardShortcut(.defaultAction)
+                .tunletPrimaryButton(controlSize: .large)
 
             default:
                 VStack(spacing: 12) {
@@ -771,7 +768,7 @@ struct AuthenticationView: View {
                 .padding(.vertical, 12)
             }
         }
-        .padding(18)
+        .padding(24)
         .frame(width: 360)
         .onAppear { focus = true }
         .onChange(of: model.phase) { focus = true }
@@ -808,23 +805,6 @@ struct SettingsView: View {
     @ObservedObject var model: ConnectionModel
     @StateObject private var savedFlash = TunletFlashFlag()
 
-    private var headerStatusPill: TunletStatusPill {
-        if model.phase == .preparing {
-            return TunletStatusPill(
-                title: model.setupStage == .committing ? "正在保存" : "下载中",
-                tone: .accent
-            )
-        }
-        if model.runtimeReady {
-            return TunletStatusPill(
-                title: "已就绪",
-                dotColor: TunletColor.connected,
-                tone: .connected
-            )
-        }
-        return TunletStatusPill(title: "未初始化", tone: .neutral)
-    }
-
     private var canSaveAccount: Bool {
         !model.busy && !model.running &&
         !model.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
@@ -832,413 +812,158 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Image(nsImage: NSApplication.shared.applicationIconImage)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 24, height: 24)
-                    .accessibilityHidden(true)
-                Text("Tunlet")
-                    .font(.system(size: 14, weight: .semibold))
-                Spacer()
-                headerStatusPill
-            }
-            .padding(.horizontal, 4)
-
-            // 账号 section
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("账号")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    Text("账号").font(.headline)
                     Spacer()
                     Button {
                         model.saveAccountSettings()
-                        if !model.settingsFailed {
-                            savedFlash.trigger(duration: 1.3)
-                        }
+                        if !model.settingsFailed { savedFlash.trigger() }
                     } label: {
-                        HStack(spacing: 4) {
-                            if savedFlash.active {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                Text("已保存")
-                            } else {
-                                Text("保存")
-                            }
+                        if savedFlash.active {
+                            Image(systemName: "checkmark").accessibilityLabel("已保存")
+                        } else {
+                            Text("保存")
                         }
-                        .font(.system(size: 12, weight: .medium))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .tunletSecondaryButton(controlSize: .regular)
                     .disabled(!canSaveAccount)
                 }
-                .padding(.horizontal, 4)
-
                 TunletInsetGroup {
                     TunletInsetRow {
                         TunletIconBadge(systemImage: "server.rack")
                     } center: {
-                        HStack(spacing: 10) {
-                            Text("服务器")
-                                .font(.system(size: 13, weight: .medium))
-                                .frame(width: 48, alignment: .leading)
-                            TextField("vpn.example.edu.cn", text: $model.server)
-                                .textFieldStyle(.roundedBorder)
-                        }
+                        TextField("vpn.example.edu.cn", text: $model.server)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.large)
+                            .accessibilityLabel("服务器")
                     }
-
                     TunletInsetDivider()
-
                     TunletInsetRow {
-                        TunletIconBadge(systemImage: "person.fill")
+                        TunletIconBadge(systemImage: "person")
                     } center: {
-                        HStack(spacing: 10) {
-                            Text("账号")
-                                .font(.system(size: 13, weight: .medium))
-                                .frame(width: 48, alignment: .leading)
-                            TextField("账号", text: $model.username)
-                                .textFieldStyle(.roundedBorder)
-                        }
+                        TextField("账号", text: $model.username)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.large)
+                            .accessibilityLabel("账号")
                     }
                 }
                 .disabled(model.busy || model.running)
             }
 
-            // 运行环境 section
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("运行环境")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    Text("运行环境").font(.headline)
                     Spacer()
-                    if model.phase == .preparing {
-                        setupProgressHeaderPill
-                    } else if !model.runtimeReady {
-                        TunletStatusPill(title: "本机准备 · 约 109 MB", tone: .neutral)
-                    }
+
                 }
-                .padding(.horizontal, 4)
 
                 if model.phase == .preparing {
                     setupProgressCard
                 } else if model.runtimeReady {
                     TunletInsetGroup {
-                        TunletInsetRow {
-                            TunletIconBadge(systemImage: "checkmark.circle.fill", tone: .connected)
-                        } center: {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("MicroVM 已就绪")
-                                    .font(.system(size: 13, weight: .medium))
-                                Text("只读 SquashFS · 停止后自动释放内存")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                        } trailing: {
-                            TunletStatusPill(title: "109 MB")
-                                .monospacedDigit()
-                        }
-
-                        TunletInsetDivider()
-
-                        TunletInsetRow {
-                            TunletIconBadge(systemImage: "network", tone: .accent)
-                        } center: {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("本地 SOCKS5")
-                                    .font(.system(size: 13, weight: .medium))
-                                Text("127.0.0.1:11080")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            }
-                        } trailing: {
-                            TunletCopyPill(text: "127.0.0.1:11080")
+                        HStack {
+                            Image(systemName: "checkmark.shield")
+                                .foregroundStyle(TunletColor.connected)
+                            Text("已就绪")
+                            Spacer()
                         }
                     }
                 } else {
-                    TunletInsetGroup {
-                        HStack(spacing: 8) {
-                            componentLabel(icon: "shippingbox.fill", title: "aTrust 客户端")
-                            componentLabel(icon: "cpu", title: "精简内核")
-                            componentLabel(icon: "square.stack.3d.up.fill", title: "开源底座")
+                    TunletActions {
+                        Button { model.prepare() } label: {
+                            Text("下载并准备").frame(maxWidth: .infinity)
                         }
-                        .padding(.vertical, 8)
-
-                        TunletInsetDivider(leadingInset: 0)
-
-                        HStack(spacing: 10) {
-                            Toggle("我有权使用并在本机运行机构提供的 aTrust 客户端", isOn: $model.licenseAccepted)
-                                .toggleStyle(.checkbox)
-                                .font(.system(size: 12))
-                                .disabled(model.busy)
-                            Spacer(minLength: 0)
+                        .tunletPrimaryButton(controlSize: .large)
+                        .disabled(model.busy)
+                        Button { choosePackage() } label: {
+                            Image(systemName: "folder")
+                                .frame(width: 22)
+                                .accessibilityLabel("本地安装包")
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-
-                        HStack(spacing: 8) {
-                            Button { model.prepare() } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "arrow.down.circle.fill")
-                                        .font(.system(size: 12.5, weight: .medium))
-                                    Text("下载并准备")
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                            .tunletPrimaryButton(controlSize: .regular)
-                            .disabled(!model.licenseAccepted || model.busy)
-
-                            Button { choosePackage() } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "folder")
-                                        .font(.system(size: 12, weight: .medium))
-                                    Text("本地安装包…")
-                                }
-                            }
-                            .tunletSecondaryButton(controlSize: .regular)
-                            .disabled(!model.licenseAccepted || model.busy)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 12)
-                        .padding(.top, 2)
+                        .tunletSecondaryButton(controlSize: .large)
+                        .help("选择本地安装包")
+                        .disabled(model.busy)
                     }
                 }
             }
 
-            // Danger zone
-            TunletInsetGroup {
-                Button {
-                    model.confirmUninstall = true
-                } label: {
-                    TunletInsetRow {
-                        TunletIconBadge(systemImage: "trash.fill", tone: .danger)
-                    } center: {
-                        Text("清除运行环境与数据…")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(TunletColor.danger)
-                    } trailing: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
+            Divider()
+
+            HStack {
+                if !model.busy && !model.settingsNotice.isEmpty {
+                    Image(systemName: model.settingsFailed ? "exclamationmark.circle" : "checkmark.circle")
+                        .foregroundStyle(model.settingsFailed ? TunletColor.danger : TunletColor.connected)
+                    Text(model.settingsNotice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.borderless)
+                Spacer(minLength: 8)
+                Button { model.confirmUninstall = true } label: {
+                    Label("清除数据…", systemImage: "trash")
+                }
+                .tunletSecondaryButton()
                 .disabled(model.busy)
             }
-
-            if !model.busy && !model.settingsNotice.isEmpty {
-                TunletNoticeStrip(
-                    systemImage: model.settingsFailed ? "exclamationmark.circle.fill" : "checkmark.circle.fill",
-                    message: model.settingsNotice,
-                    tone: model.settingsFailed ? .danger : .connected
-                )
-            }
         }
-        .padding(18)
-        .frame(width: 460)
-        .sheet(isPresented: $model.confirmUninstall) {
-            uninstallConfirmationSheet
+        .padding(24)
+        .frame(width: 440)
+        .alert("清除运行环境与数据？", isPresented: $model.confirmUninstall) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) { model.uninstallRuntime() }
+        } message: {
+            Text("将删除运行环境、账号、钥匙串密码和缓存。应用本身保留。")
         }
         .onAppear { model.refresh() }
     }
 
-    private var setupProgressHeaderPill: TunletStatusPill {
-        if model.setupStage == .committing {
-            return TunletStatusPill(title: "正在保存", tone: .accent)
+    private var progressTitle: String {
+        if model.cancellingSetup { return "正在取消…" }
+        switch model.setupStage {
+        case .committing: return "正在保存…"
+        case .assembling: return "正在准备…"
+        case .verifying: return model.transfer == nil ? "正在准备…" : "正在下载…"
+        default: return model.transfer == nil ? "正在准备…" : "正在下载…"
         }
-        if let progress = model.transfer, !progress.plan.isEmpty {
-            return TunletStatusPill(
-                title: "\(progress.verified.count) / \(progress.plan.count) · \(Int(progress.fraction * 100))%",
-                tone: .accent
-            )
-        }
-        return TunletStatusPill(title: model.setupStage.description, tone: .accent)
     }
 
-    @ViewBuilder
     private var setupProgressCard: some View {
-        let isCommitting = model.setupStage == .committing
-        TunletInsetGroup {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    if isCommitting {
-                        TunletIconBadge(systemImage: "lock.fill", tone: .accent)
-                    } else {
-                        ProgressView().controlSize(.small)
-                    }
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(model.message)
-                            .font(.system(size: 13, weight: .medium))
-                        Text(
-                            isCommitting
-                                ? "短暂写入阶段，不可取消"
-                                : (model.cancellingSetup ? "正在中止下载并清理临时文件" : "自动择优镜像并校验 SHA-256")
-                        )
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-
-                if isCommitting {
-                    ProgressView(value: 0.96)
-                        .tint(TunletColor.accent)
-                } else if let progress = model.transfer {
-                    ProgressView(value: progress.fraction)
-                        .tint(TunletColor.accent)
-                } else {
-                    ProgressView()
-                        .tint(TunletColor.accent)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
-
-            if !isCommitting, let progress = model.transfer {
-                ForEach(DownloadKind.allCases.filter { progress.plan[$0] != nil }, id: \.self) { kind in
-                    TunletInsetDivider(leadingInset: 44)
-                    HStack(spacing: 10) {
-                        TunletIconBadge(systemImage: icon(for: kind), tone: .neutral, size: .compact)
-                        Text(kind.title)
-                            .font(.system(size: 12, weight: .medium))
+        VStack(alignment: .leading, spacing: 10) {
+            TunletInsetGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(progressTitle)
                         Spacer()
-                        if let item = progress.transfers[kind] {
-                            TunletStatusPill(title: item.sample.source.title)
-                        }
-                        if progress.verified.contains(kind) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 14))
-                                .foregroundStyle(TunletColor.connected)
-                                .frame(width: 34, alignment: .trailing)
-                        } else if let item = progress.transfers[kind] {
-                            Text("\(Int(item.fraction * 100))%")
-                                .font(.system(size: 12, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .frame(width: 34, alignment: .trailing)
-                        } else {
-                            Text("等待中")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                        if let progress = model.transfer {
+                            Text("\(Int(progress.fraction * 100))%").monospacedDigit()
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                }
-            }
-
-            TunletInsetDivider(leadingInset: 0)
-
-            HStack(spacing: 8) {
-                if isCommitting {
-                    Text("SHA-256 全部通过")
-                        .font(.system(size: 11))
+                    .font(.callout.weight(.medium))
+                    if let progress = model.transfer {
+                        ProgressView(value: progress.fraction)
+                        HStack {
+                            Text(progress.bytesLabel)
+                            Spacer()
+                            Text(progress.speedLabel)
+                            Spacer()
+                            Text(progress.remainingLabel)
+                        }
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                } else if let progress = model.transfer {
-                    Text("\(progress.bytesLabel) · \(progress.speedLabel) · \(progress.remainingLabel)")
-                        .font(.system(size: 11))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text(model.setupStage.description)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Button(model.cancellingSetup ? "正在取消…" : "取消") {
-                    model.cancelPreparation()
-                }
-                .tunletSecondaryButton(controlSize: .small)
-                .disabled(!model.canCancelSetup)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-        }
-    }
-
-    private var uninstallConfirmationSheet: some View {
-        let items: [(String, String)] = [
-            ("cpu", "虚拟机与内核"),
-            ("person.fill", "账号与服务器"),
-            ("key.fill", "钥匙串密码"),
-            ("doc.text", "日志与缓存")
-        ]
-        return VStack(spacing: 12) {
-            TunletIconBadge(
-                systemImage: "trash.fill",
-                tone: .danger,
-                size: .large
-            )
-            Text("清除运行环境与数据？")
-                .font(.system(size: 15, weight: .semibold))
-
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                ForEach(items, id: \.1) { icon, label in
-                    HStack(spacing: 7) {
-                        Image(systemName: icon)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 14)
-                        Text(label)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
+                    } else {
+                        ProgressView()
                     }
-                    .padding(.vertical, 4)
+                    Button { model.cancelPreparation() } label: {
+                        Text(model.cancellingSetup ? "正在取消…" : "取消").frame(minWidth: 76)
+                    }
+                    .tunletSecondaryButton(controlSize: .large)
+                    .disabled(!model.canCancelSetup)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
-
-            Text("先恢复系统代理并停止虚拟机，应用本身保留。")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            HStack(spacing: 8) {
-                Button {
-                    model.confirmUninstall = false
-                } label: {
-                    Text("取消").frame(maxWidth: .infinity)
-                }
-                .tunletSecondaryButton(controlSize: .regular)
-                .keyboardShortcut(.cancelAction)
-
-                Button {
-                    model.confirmUninstall = false
-                    model.uninstallRuntime()
-                } label: {
-                    Text("清除").frame(maxWidth: .infinity)
-                }
-                .tunletDestructiveButton(controlSize: .regular)
-            }
-            .padding(.top, 2)
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 20)
-        .padding(.bottom, 16)
-        .frame(width: 316)
-    }
-
-    @ViewBuilder
-    private func componentLabel(icon: String, title: String) -> some View {
-        Label(title, systemImage: icon)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-    }
-
-    private func icon(for kind: DownloadKind) -> String {
-        switch kind {
-        case .client: return "shippingbox.fill"
-        case .kernel: return "cpu"
-        case .base: return "square.stack.3d.up.fill"
         }
     }
 

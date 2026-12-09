@@ -22,7 +22,6 @@ struct RenderGUI {
         connected.message = "本地 SOCKS5 代理可用"
 
         let initial = ConnectionModel(previewRuntime: false)
-        initial.licenseAccepted = true
 
         let progressModel = ConnectionModel(previewRuntime: false)
         progressModel.phase = .preparing
