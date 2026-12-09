@@ -4,8 +4,7 @@ Tunlet GUI 是菜单栏优先的独立 macOS 应用。与命令行版本共享�
 
 ## 安装与使用
 
-从 [GUI 预览发行版](https://github.com/PiktCai/tunlet-mac/releases/tag/v0.1.11) 下载 DMG。当前安装包使用本地临时签名，未经过 Apple 公证；最低系统版本及校验值见发行说明。不要安装来源不明的副本。
-
+从 [最新发行版](https://github.com/PiktCai/tunlet-mac/releases/latest) 下载 DMG。当前 DMG 适用于 Apple Silicon、macOS 27.2+，使用临时签名，未经过 Apple 公证。请只从本仓库发行页下载，并核对发行页中的 SHA-256 校验值。若首次打开时系统提示无法验证开发者，请参阅 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)，自行判断是否信任该应用。
 
 1. 打开 Tunlet DMG，将 `Tunlet.app` 拖入 Applications 并打开。
 2. 首次使用先下载并准备运行环境，也可选择机构提供的本地安装包。下载显示总进度、速度和预计剩余时间，可取消并清理临时文件。开源底座自动选择可信来源并校验文件；最终保存阶段不可取消。
@@ -27,4 +26,4 @@ bash scripts/test-gui.sh
 python3 scripts/collect-gui-sources.py .local/dist/Tunlet-third-party-sources.tar.gz
 ```
 
-GUI 源码部署下限为 macOS 15；实际应用最低系统版本由构建工具链及打包工具共同决定，并写入应用信息。CLI 的 macOS 13 下限不受影响。当前本地开发包在 macOS 27 上验证；正式发行前需要在目标最低版本上验证并完成 Developer ID 签名和公证。预览发行版同时提供第三方组件的对应源码、许可证和构建配方。
+GUI 源码部署下限为 macOS 15；实际应用最低系统版本由构建工具链及打包工具共同决定，并写入应用信息。CLI 的 macOS 13 下限不受影响。发行包在 macOS 27 上验证，同时提供第三方组件的对应源码、许可证和构建配方。

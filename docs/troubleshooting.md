@@ -31,7 +31,7 @@ SOCKS5 只在隧道连接成功后可用。停止脚本会通知 supervisor 断�
 
 自动下载使用固定版本和 SHA-256 校验值。校验失败时文件会被删除，不会继续构建。可以稍后重试，或从所在机构的 aTrust 接入页面下载 ARM64 安装包，再选择本地文件安装。
 
-本地安装包可以是 `.deb`，也可以是包含 `aTrustInstaller_arm64.deb` 的 `.zip`。
+本地安装包可以是 `.deb`，也可以是包含 `aTrustInstaller_arm64.deb` 的 `.zip`。如果机构没有提供适用的版本，可以参考项目已验证的 [aTrust 2.5.16.20 ARM64 安装包](https://atrustcdn.sangfor.com/standard/linux/2.5.16.20/uos/arm64/aTrustInstaller_arm64.deb)（SHA-256：`c8c0c0add77c21abb72ae912b1ac01c2cad6cf0fc439a4b64545100153b0cf31`）。不同机构可能要求不同客户端版本。
 
 ### 缺少打包工具或 Swift
 
