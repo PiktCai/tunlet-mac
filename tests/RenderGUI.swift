@@ -49,6 +49,7 @@ struct RenderGUI {
         authSave.message = "选择密码保存方式"
 
         try render(ConnectionPanel(model: ready), to: dir.appendingPathComponent("menu.png"), scheme: .light)
+        try render(OnboardingCompletionView(model: connected), to: dir.appendingPathComponent("onboarding-done.png"), scheme: .light)
         try render(ConnectionPanel(model: connected), to: dir.appendingPathComponent("menu-connected.png"), scheme: .light)
         try render(ConnectionPanel(model: ready), to: dir.appendingPathComponent("menu-dark.png"), scheme: .dark)
         try render(OnboardingView(model: initial), to: dir.appendingPathComponent("settings.png"), scheme: .light)

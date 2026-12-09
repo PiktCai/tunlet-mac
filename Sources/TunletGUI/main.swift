@@ -10,6 +10,7 @@ final class ConnectionModel: ObservableObject {
     @Published var password = ""
     @Published var sms = ""
     @Published var onboarding = false
+    @Published var onboardingComplete = false
     @Published var tunnelOnly = UserDefaults.standard.bool(forKey: "tunnelOnly") {
         didSet { UserDefaults.standard.set(tunnelOnly, forKey: "tunnelOnly") }
     }
@@ -141,7 +142,10 @@ final class ConnectionModel: ObservableObject {
                 let shouldEnable = self.enableProxyOnSuccess
                 self.enableProxyOnSuccess = false
                 if self.connected && shouldEnable && !self.proxyOwned { self.toggleProxy() }
-                if self.connected && self.onboarding { self.onboarding = false }
+                if self.connected && self.onboarding {
+                    self.onboarding = false
+                    self.onboardingComplete = true
+                }
                 if self.proxyOwned && !self.connected && !self.attemptedRecovery {
                     self.attemptedRecovery = true
                     self.toggleProxy()
@@ -398,6 +402,7 @@ final class ConnectionModel: ObservableObject {
                 if !self.failed {
                     self.server = ""; self.username = ""; self.password = ""; self.sms = ""
                     self.onboarding = true
+                    self.onboardingComplete = false
                     self.running = false; self.connected = false
                     self.proxyOwned = false; self.proxyMessage = ""
                     self.transfer = nil; self.cancellingSetup = false
@@ -510,10 +515,10 @@ struct ConnectionPanel: View {
                     TunletInsetRow {
                         TunletIconBadge(systemImage: model.proxyOwned ? "globe" : "network")
                     } center: {
-                        Text(model.proxyOwned ? "系统代理已启用" : "仅连接（系统代理未启用）")
+                        Text(model.proxyOwned ? "系统代理已启用" : (model.tunnelOnly ? "仅连接模式" : "系统代理未启用"))
                             .font(.callout)
                     } trailing: {
-                        if !model.proxyOwned {
+                        if !model.proxyOwned && !model.tunnelOnly {
                             Button("启用") { model.toggleProxy() }
                                 .tunletSecondaryButton(controlSize: .small)
                                 .disabled(model.busy)
@@ -552,7 +557,12 @@ struct ConnectionPanel: View {
                 )
             }
 
-            primaryActionButton
+            VStack(spacing: 8) {
+                primaryActionButton
+                if model.runtimeReady && !model.onboarding && !model.running && !model.busy {
+                    TunnelOnlyModeRow(model: model)
+                }
+            }
 
             TunletActions {
                 Button { openSettings() } label: {
@@ -630,7 +640,7 @@ struct ConnectionPanel: View {
                 HStack(spacing: 6) {
                     Image(systemName: "power")
                         .font(.system(size: 13, weight: .medium))
-                    Text(model.tunnelOnly ? "连接" : "连接并启用系统代理")
+                    Text(model.tunnelOnly ? "仅连接" : "连接并启用系统代理")
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -794,6 +804,95 @@ struct AuthenticationView: View {
     }
 }
 
+@MainActor
+private final class ModeHelpPresentation: ObservableObject {
+    @Published var visible = false
+}
+
+struct TunnelOnlyModeRow: View {
+    @ObservedObject var model: ConnectionModel
+    @StateObject private var help = ModeHelpPresentation()
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("仅连接模式")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Toggle("仅连接模式", isOn: $model.tunnelOnly)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(model.running || model.busy)
+            Button {
+                help.visible.toggle()
+            } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("仅连接模式说明")
+            .help("仅连接模式说明")
+            .popover(isPresented: $help.visible, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("仅连接模式").font(.headline)
+                    Text("关闭（推荐）：连接后自动启用系统代理，断开时恢复原设置。")
+                    Text("开启：仅建立连接，不修改系统代理，适合使用 Clash 等工具的高级用户。")
+                    Text("如不确定，请保持关闭。").foregroundStyle(.secondary)
+                }
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(16)
+                .frame(width: 270)
+            }
+        }
+    }
+}
+
+struct OnboardingCompletionView: View {
+    @ObservedObject var model: ConnectionModel
+    @Environment(\.dismissWindow) private var dismissWindow
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(TunletColor.connected)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.connected ? "连接成功" : "设置完成").font(.title2.weight(.semibold))
+                    Text("Tunlet 已准备就绪").foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            TunletInsetGroup {
+                HStack(spacing: 12) {
+                    Image(nsImage: TunletMenuIcon.image(connected: model.connected))
+                        .frame(width: 24, height: 24)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("在菜单栏管理连接").font(.headline)
+                        Text("点击屏幕顶部的 Tunlet 隧道图标，即可连接、断开或打开设置。")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            if !model.proxyMessage.isEmpty {
+                TunletNoticeStrip(systemImage: "exclamationmark.triangle", message: model.proxyMessage, tone: .warn)
+            }
+            Button {
+                model.onboardingComplete = false
+                dismissWindow(id: "settings")
+            } label: { Text("完成").frame(maxWidth: .infinity) }
+                .tunletPrimaryButton(controlSize: .large)
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding(24)
+        .frame(width: 440)
+    }
+}
+
 struct PasswordSavePrompt: ViewModifier {
     @ObservedObject var model: ConnectionModel
     func body(content: Content) -> some View {
@@ -877,20 +976,15 @@ struct OnboardingView: View {
                         SecureField("密码", text: $model.password).textFieldStyle(.roundedBorder).controlSize(.large)
                     }
                 }
-                HStack {
-                    Text("仅连接（不启用系统代理）").font(.callout)
-                    Spacer()
-                    Toggle("仅连接（不启用系统代理）", isOn: $model.tunnelOnly)
-                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                }
                 Button {
                     model.connect(manualPassword: true)
                 } label: {
-                    Text(model.tunnelOnly ? "连接" : "连接并启用系统代理").frame(maxWidth: .infinity)
+                    Text(model.tunnelOnly ? "仅连接" : "连接并启用系统代理").frame(maxWidth: .infinity)
                 }
                 .tunletPrimaryButton(controlSize: .large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!hasAccount || model.password.isEmpty || !model.canConnect)
+                TunnelOnlyModeRow(model: model)
                 if model.running {
                     Button("停止当前会话并重试") { model.disconnect() }.tunletSecondaryButton()
                 }
@@ -1020,13 +1114,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("连接方式").font(.headline)
-                HStack {
-                    Text("仅连接（不启用系统代理）").font(.callout)
-                    Spacer()
-                    Toggle("仅连接（不启用系统代理）", isOn: $model.tunnelOnly)
-                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                }
-                .disabled(model.busy || model.running)
+                TunnelOnlyModeRow(model: model)
             }
 
             Divider()
@@ -1119,14 +1207,20 @@ struct SetupProgressView: View {
 struct TunletGUI: App {
     @StateObject private var model = ConnectionModel()
     var body: some Scene {
-        MenuBarExtra("Tunlet", systemImage: model.connected ? "checkmark.shield.fill" : "shield") {
+        MenuBarExtra {
             ConnectionPanel(model: model)
-        }.menuBarExtraStyle(.window)
+        } label: {
+            Image(nsImage: TunletMenuIcon.image(connected: model.connected))
+                .accessibilityLabel(model.connected ? "Tunlet，已连接" : "Tunlet，未连接")
+        }
+        .menuBarExtraStyle(.window)
         Window("Tunlet 认证", id: "authentication") {
             AuthenticationView(model: model)
         }.windowStyle(.hiddenTitleBar).windowResizability(.contentSize).defaultLaunchBehavior(.suppressed)
         Window("Tunlet 设置", id: "settings") {
-            if model.onboarding {
+            if model.onboardingComplete {
+                OnboardingCompletionView(model: model)
+            } else if model.onboarding {
                 OnboardingView(model: model)
             } else {
                 SettingsView(model: model)

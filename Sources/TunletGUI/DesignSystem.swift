@@ -225,3 +225,53 @@ extension View {
         self.tunletPrimaryButton(controlSize: controlSize).tint(TunletColor.danger)
     }
 }
+
+
+// A small monochrome version of the app icon; AppKit tints template images
+// to match the menu bar in both appearance modes.
+enum TunletMenuIcon {
+    static func image(connected: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 19, height: 18), flipped: false) { _ in
+            func arch(left: CGFloat, right: CGFloat, spring: CGFloat, base: CGFloat) -> NSBezierPath {
+                let center = (left + right) / 2
+                let radius = (right - left) / 2
+                let k = radius * 0.5522847498
+                let path = NSBezierPath()
+                path.move(to: NSPoint(x: left, y: base))
+                path.line(to: NSPoint(x: left, y: spring))
+                path.curve(to: NSPoint(x: center, y: spring + radius),
+                           controlPoint1: NSPoint(x: left, y: spring + k),
+                           controlPoint2: NSPoint(x: center - k, y: spring + radius))
+                path.curve(to: NSPoint(x: right, y: spring),
+                           controlPoint1: NSPoint(x: center + k, y: spring + radius),
+                           controlPoint2: NSPoint(x: right, y: spring + k))
+                path.line(to: NSPoint(x: right, y: base))
+                return path
+            }
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+            if connected {
+                let outer = arch(left: 1.8, right: 17.2, spring: 8.3, base: 2)
+                outer.close()
+                let opening = arch(left: 5, right: 14, spring: 8.3, base: 2)
+                opening.close()
+                outer.append(opening)
+                outer.windingRule = .evenOdd
+                outer.fill()
+                NSBezierPath(ovalIn: NSRect(x: 8, y: 5, width: 3, height: 3)).fill()
+            } else {
+                let path = arch(left: 2.5, right: 16.5, spring: 8.3, base: 2.8)
+                path.lineWidth = 1.7
+                path.lineCapStyle = .round
+                path.stroke()
+                let inner = arch(left: 6.5, right: 12.5, spring: 8.3, base: 2.8)
+                inner.lineWidth = 1.35
+                inner.lineCapStyle = .round
+                inner.stroke()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}
