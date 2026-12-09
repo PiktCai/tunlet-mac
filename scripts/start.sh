@@ -9,6 +9,12 @@ if [[ -n "${TUNLET_INSTALL_ROOT:-}" ]]; then
 else
   TUNLET_COMMAND="./tunlet"
 fi
+# Opt-in structured events for a local GUI; normal CLI output is unchanged.
+gui_event() {
+  if [[ "${TUNLET_GUI_EVENTS:-0}" == 1 ]]; then
+    printf 'TUNLET_EVENT:%s\n' "$1"
+  fi
+}
 TOKEN_FILE="${STATE_DIR}/helper-token"
 SERVER_FILE="${STATE_DIR}/server"
 USERNAME_FILE="${STATE_DIR}/username"
@@ -18,6 +24,8 @@ IMAGE_NAME="tunlet-runtime:local-arm64"
 HOST_HELPER_URL="http://127.0.0.1:54680"
 HOST_SOCKS="127.0.0.1:11080"
 source "${ROOT_DIR}/scripts/lib/microvm.sh"
+source "${ROOT_DIR}/scripts/lib/state-lock.sh"
+tunlet_state_lock "$0" "$@"
 if [[ -f "${VM_RUNTIME_DIR}/rootfs.sqsh" ]]; then
   TUNLET_RUNTIME=microvm
 fi
@@ -93,9 +101,10 @@ else
   read -r -p "$(tunlet_ui_prompt '账号：' 'Username: ')" username
 fi
 
+gui_event keychain
 password=""
 password_source="manual"
-if [[ -x "${CREDENTIAL_HELPER}" ]]; then
+if [[ -x "${CREDENTIAL_HELPER}" && ! ("${TUNLET_GUI_EVENTS:-0}" == 1 && "${TUNLET_GUI_MANUAL_PASSWORD:-0}" == 1) ]]; then
   tunlet_ui_step "正在检查 macOS 钥匙串…" "Checking macOS Keychain..."
   if password="$("${CREDENTIAL_HELPER}" read \
     --server "${server}" \
@@ -108,6 +117,7 @@ if [[ -x "${CREDENTIAL_HELPER}" ]]; then
 fi
 
 if [[ "${password_source}" == "manual" ]]; then
+  gui_event password
   read -r -s -p "$(tunlet_ui_prompt '密码（输入不会显示）：' 'Password (input hidden): ')" password
   echo
 fi
@@ -134,6 +144,7 @@ umask 077
   printf 'TUNLET_HELPER_TOKEN=%s\n' "${helper_token}"
 } >"${secret_dir}/helper.env"
 
+gui_event starting
 tunlet_ui_step "正在启动 Tunlet…" "Starting Tunlet..."
 if [[ "${TUNLET_RUNTIME:-container}" == microvm ]]; then
   tunlet_vm_start "${secret_dir}"
@@ -180,6 +191,7 @@ cleanup_secret
 printf '%s\n' "${helper_token}" >"${TOKEN_FILE}"
 chmod 600 "${TOKEN_FILE}"
 
+gui_event authenticating
 tunlet_ui_step "正在登录 aTrust…" "Signing in to aTrust..."
 response="$(curl --fail --silent --show-error \
   --request POST \
@@ -188,6 +200,7 @@ response="$(curl --fail --silent --show-error \
 
 if [[ "${response}" == *'"pendingSms":true'* ]]; then
   tunlet_ui_ok "短信验证码已发送。" "SMS verification code sent."
+  gui_event sms
   read -r -p "$(tunlet_ui_prompt '短信验证码：' 'SMS code: ')" sms_code
   if [[ ! "${sms_code}" =~ ^[0-9]{4,8}$ ]]; then
     tunlet_ui_error "短信验证码必须是 4 到 8 位数字。" \
@@ -213,8 +226,15 @@ if [[ "${response}" == *'"connected":true'* ]]; then
     printf '%s\n' "$(tunlet_text '  1. 每次使用 Touch ID 确认（推荐）' '  1. Require Touch ID each time (recommended)')"
     printf '%s\n' "$(tunlet_text '  2. 自动读取，不再确认' '  2. Load automatically without confirmation')"
     printf '%s\n' "$(tunlet_text '  3. 不保存' '  3. Do not save')"
-    read -r -p "$(tunlet_ui_prompt '选择 [1]：' 'Choice [1]: ')" save_choice
-    save_choice="${save_choice:-1}"
+    gui_event save
+    if ! read -r -p "$(tunlet_ui_prompt '选择 [1]：' 'Choice [1]: ')" save_choice; then
+      save_choice=3
+    fi
+    if [[ "${TUNLET_GUI_EVENTS:-0}" == 1 ]]; then
+      save_choice="${save_choice:-3}"
+    else
+      save_choice="${save_choice:-1}"
+    fi
     credential_mode=""
     case "${save_choice}" in
       1) credential_mode="touch-id" ;;
@@ -243,9 +263,11 @@ if [[ "${response}" == *'"connected":true'* ]]; then
   fi
   unset password
   echo
+  gui_event connected
   tunlet_ui_ok "已连接。" "Connected."
   tunlet_ui_note "SOCKS5 代理：${HOST_SOCKS}" "SOCKS5 proxy: ${HOST_SOCKS}"
 else
+  gui_event failed
   unset password
   echo
   sdk_code="$(printf '%s' "${response}" | sed -n 's/.*"sdkCode":\(-*[0-9][0-9]*\).*/\1/p')"

@@ -45,3 +45,14 @@ jobs:
         run: bash scripts/test-vm-runner.sh
       - name: Check macOS uninstall boundaries
         run: bash scripts/test-microvm-lifecycle.sh
+
+      - name: Check GUI protocol and proxy ownership policy
+        run: bash scripts/test-gui.sh
+
+  gui:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: Typecheck native GUI with Liquid Glass SDK
+        run: |
+          swiftc -parse-as-library -target "$(uname -m)-apple-macos15.0" -typecheck Sources/TunletGUI/*.swift

@@ -30,6 +30,19 @@ if [[ -x "${OUTPUT_PATH}" && -f "${HASH_PATH}" ]] &&
   exit 0
 fi
 
+# Installed GUI bundles contain the signed helper built from this source.
+if [[ -n "${TUNLET_BUNDLED_BIN:-}" ]]; then
+  bundled="${TUNLET_BUNDLED_BIN}/tunlet-vm"
+  [[ -x "$bundled" ]] || fail "Bundled helper is missing."
+  codesign --verify --strict "$bundled" || fail "Bundled helper signature is invalid."
+  mkdir -p "${OUTPUT_DIR}"
+  install -m 0755 "$bundled" "${OUTPUT_PATH}"
+  printf '%s\n' "${source_hash}" >"${HASH_PATH}"
+  chmod 600 "${HASH_PATH}"
+  tunlet_ui_ok "已安装应用内置组件。" "Bundled helper installed."
+  exit 0
+fi
+
 command -v swiftc >/dev/null 2>&1 || \
   fail "$(tunlet_text '需要 Swift。请运行 xcode-select --install 安装 Command Line Tools。' 'Swift is required. Install Xcode Command Line Tools with: xcode-select --install')"
 command -v codesign >/dev/null 2>&1 || fail "$(tunlet_text '缺少 codesign。' 'codesign is required.')"

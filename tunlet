@@ -91,6 +91,7 @@ USAGE
 
 show_status() {
   local all_containers
+  local gui_status=stopped
   local running_containers
   local response
   local token_file="${STATE_DIR}/helper-token"
@@ -98,12 +99,14 @@ show_status() {
   if [[ "${TUNLET_RUNTIME:-container}" == microvm || -f "${VM_PID_FILE}" ]]; then
     tunlet_ui_title "状态" "Status"
     if tunlet_vm_running; then
+      gui_status=running
       printf '%s\n' "$(tunlet_text 'MicroVM：运行中' 'MicroVM: running')"
       if [[ -f "${token_file}" ]]; then
         response="$(curl --silent --max-time 3 \
           --header "Authorization: Bearer $(<"${token_file}")" \
           http://127.0.0.1:54680/status 2>/dev/null || true)"
         if [[ "${response}" == *'"connected":true'* ]]; then
+          gui_status=connected
           printf '%s\n' "$(tunlet_text 'aTrust 隧道：已连接' 'aTrust tunnel: connected')"
           printf '%s\n' 'SOCKS5: 127.0.0.1:11080'
         else
@@ -113,6 +116,7 @@ show_status() {
     else
       printf '%s\n' "$(tunlet_text 'MicroVM：已停止' 'MicroVM: stopped')"
     fi
+    if [[ "${TUNLET_GUI_EVENTS:-0}" == 1 ]]; then printf 'TUNLET_STATUS:%s\n' "$gui_status"; fi
     return 0
   fi
 

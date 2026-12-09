@@ -25,6 +25,18 @@ source="${url#https://}"; source="${source%%/*}"
 file="${url##*/}"
 printf '%s %s\n' "$source" "$file" >> "$FIXTURE_ROOT/requests"
 [[ -f "$FIXTURE_ROOT/$source/$file" ]] || exit 22
+if [[ "${VERIFY_PARALLEL:-0}" == 1 && "$probe" == 0 ]]; then
+  touch "$FIXTURE_ROOT/$file.started"
+  for attempt in {1..50}; do
+    [[ -f "$FIXTURE_ROOT/vmlinux-arm64.started" && -f "$FIXTURE_ROOT/tunlet-base-arm64.tar.zst.started" ]] && break
+    sleep 0.1
+  done
+  [[ -f "$FIXTURE_ROOT/vmlinux-arm64.started" && -f "$FIXTURE_ROOT/tunlet-base-arm64.tar.zst.started" ]] || exit 99
+fi
+if [[ "${VERIFY_CANCEL:-0}" == 1 && "$probe" == 0 ]]; then
+  touch "$FIXTURE_ROOT/$file.cancel-started"
+  exec sleep 60
+fi
 cp "$FIXTURE_ROOT/$source/$file" "$output"
 if [[ "$probe" == 1 ]]; then
   case "$source" in gitee) printf '0.01';; github) printf '0.50';; esac
@@ -51,4 +63,22 @@ run_download "$work/pinned"
 ! grep -q '^gitee vmlinux-arm64$' "$work/requests"
 # Explicitly selecting an unavailable or untrusted source must fail closed.
 if TUNLET_DOWNLOAD_SOURCE=gitee run_download "$work/failure"; then exit 1; fi
+VERIFY_PARALLEL=1 TUNLET_GUI_EVENTS=1 TUNLET_SETUP_CANCEL_FILE="$work/cancel" TUNLET_DOWNLOAD_SOURCE=github run_download "$work/parallel" > "$work/events"
+grep -q 'TUNLET_SETUP:verified:kernel' "$work/events"
+grep -q 'TUNLET_SETUP:verified:base' "$work/events"
+cmp "$work/parallel/vmlinux-arm64" "$work/github/vmlinux-arm64"
+cmp "$work/parallel/tunlet-base-arm64.tar.zst" "$work/github/tunlet-base-arm64.tar.zst"
+export VERIFY_CANCEL=1 TUNLET_GUI_EVENTS=1 TUNLET_SETUP_CANCEL_FILE="$work/cancel" TUNLET_DOWNLOAD_SOURCE=github
+run_download "$work/cancelled" > "$work/cancel-events" &
+worker=$!
+for attempt in {1..50}; do
+  [[ -f "$work/vmlinux-arm64.cancel-started" && -f "$work/tunlet-base-arm64.tar.zst.cancel-started" ]] && break
+  sleep 0.1
+done
+[[ -f "$work/vmlinux-arm64.cancel-started" && -f "$work/tunlet-base-arm64.tar.zst.cancel-started" ]]
+touch "$work/cancel"
+status=0
+wait "$worker" || status=$?
+[[ "$status" == 130 ]]
+[[ ! -e "$work/cancelled/vmlinux-arm64" && ! -e "$work/cancelled/tunlet-base-arm64.tar.zst" ]]
 printf 'Mirror selection, verified fallback and pinned manifest tests passed.\n'
