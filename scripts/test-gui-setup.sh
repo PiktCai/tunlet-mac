@@ -35,6 +35,16 @@ rm "$work/cancel"
 if FIXTURE_CANCEL=1 TUNLET_STATE_DIR="$work/fresh/state" bash "$work/core/scripts/gui-setup.sh"; then exit 1; fi
 [[ ! -e "$work/fresh" ]]
 rm "$work/cancel"
+# A killed process may leave the old state in its transaction backup.
+mv "$state" "$work/existing/.gui-previous.interrupted"
+if FIXTURE_CANCEL=1 TUNLET_STATE_DIR="$state" bash "$work/core/scripts/gui-setup.sh"; then exit 1; fi
+[[ -s "$state/microvm/rootfs.sqsh" && -s "$state/server" ]] || {
+  echo 'Interrupted setup did not recover its previous state' >&2; exit 1
+}
+[[ "$(cat "$state/microvm/rootfs.sqsh")" == 'old image' ]] || exit 1
+[[ "$(cat "$state/server")" == 'account config' ]] || exit 1
+[[ ! -e "$work/existing/.gui-previous.interrupted" ]] || exit 1
+rm "$work/cancel"
 TUNLET_STATE_DIR="$state" bash "$work/core/scripts/gui-setup.sh"
 [[ "$(cat "$state/microvm/rootfs.sqsh")" == 'new image' ]]
 [[ "$(cat "$state/server")" == 'account config' ]]

@@ -8,11 +8,25 @@ source "$ROOT/scripts/lib/state-lock.sh"
 tunlet_state_lock "$0" "$@"
 source "$ROOT/scripts/lib/setup-progress.sh"
 source "$ROOT/scripts/lib/microvm.sh"
-tunlet_vm_running && { echo 'Stop the current session first.' >&2; exit 1; }
 parent="$(dirname "$STATE_DIR")"
 parent_created=0
 [[ -d "$parent" ]] || parent_created=1
 mkdir -p "$parent"
+# A hard interruption can occur between the two renames at commit. Recover
+# a unique saved state before inspecting or creating replacement runtime data.
+if [[ ! -e "$STATE_DIR" && ! -L "$STATE_DIR" ]]; then
+  shopt -s nullglob
+  previous=("$parent"/.gui-previous.*)
+  shopt -u nullglob
+  if [[ "${#previous[@]}" -gt 0 ]]; then
+    if [[ "${#previous[@]}" != 1 || ! -d "${previous[0]}" || -L "${previous[0]}" ]]; then
+      echo 'Cannot safely recover previous GUI state; inspect the setup backups.' >&2
+      exit 1
+    fi
+    mv -- "${previous[0]}" "$STATE_DIR"
+  fi
+fi
+tunlet_vm_running && { echo 'Stop the current session first.' >&2; exit 1; }
 stage="$(mktemp -d "$parent/.gui-setup.XXXXXX")"
 backup=""
 cleanup() {
