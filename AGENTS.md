@@ -3,11 +3,11 @@
 - The default backend is Virtualization.framework on macOS 13 or later. Apple silicon is the primary validation target; Intel requires a matching local AMD64 aTrust package and separate hardware validation.
 - Keep the Apple Container backend available only as an explicit development fallback; normal MicroVM setup, start, status, stop, reclaim, and uninstall must work without the container CLI.
 - MicroVM runtime assets live under the state directory's `microvm/`; the signed runner lives under `bin/`. Guest writes must use tmpfs and credentials must be removed from the host after the supervisor loads them.
-- Publish only the open-source base and kernel. The base release tag in setup.sh and the publishing workflow must match and must not be overwritten after publication. Keep diagnostic builds local and out of releases.
+- Publish only the open-source application, base and kernel; never ship aTrust or assembled vendor runtime. GUI releases must include the matching third-party tool sources, patches, build recipes, and licenses. Mark ad-hoc signed, unnotarized GUI releases as previews. The base release tag in setup.sh and the publishing workflow must match and must not be overwritten after publication. Keep diagnostic builds local and out of releases.
 - Use `Tunlet` for the project name and `tunlet` for commands, images, containers, runtime directories, and temporary file prefixes.
 - Scripts manage only the aTrust runtime. They must not modify the system proxy or third-party proxy clients.
-- The optional macOS GUI may change the system proxy only after an explicit user action. Snapshot the primary service before temporarily replacing its proxy settings; restore only settings still owned by Tunlet and never overwrite a subsequent proxy owner. GUI builds must not contain vendor packages or developer diagnostics.
-- The installed application lives under `~/Library/Application Support/Tunlet`; the user command lives at `~/.local/bin/tunlet`.
+- The macOS GUI may change the system proxy only after an explicit user action. Snapshot the primary service before temporarily replacing its proxy settings; restore only settings still owned by Tunlet and never overwrite a subsequent proxy owner. GUI builds must not contain vendor packages or developer diagnostics.
+- The installed CLI files and shared runtime data live under `~/Library/Application Support/Tunlet`; the user command lives at `~/.local/bin/tunlet`.
 - A source checkout and the installed application must use the same setup, runtime, credential, reclaim, and uninstall implementations.
 - `./tunlet setup` prepares a source checkout without installing a user command. `tunlet install` remains the persistent installed workflow.
 - `tunlet reclaim` may remove only the Tunlet container, runtime image, token, and Tunlet temporary files. It must preserve the installed command, account state, and Keychain credentials.
@@ -29,5 +29,6 @@
 - Run `./scripts/test-runtime.sh` after changing legacy container runtime extraction or image construction. MicroVM changes require the native boot and smoke checks below.
 - Run `bash scripts/test-rootfs-assembly.sh` and `bash scripts/test-microvm-lifecycle.sh` after MicroVM packaging or lifecycle changes, on macOS and Linux.
 - Run `bash scripts/test-vm-runner.sh` on macOS after runner changes. Validate a real VM boot, DHCP lease, authenticated vsock API, login, SOCKS request, and stop before claiming backend parity.
+- Run `bash scripts/test-gui.sh` and compile the complete GUI after changing GUI code. Verify bundled tools, codesign, version, and the DMG before publishing.
 - Keep the README concise, in Chinese, and aligned with actual behavior.
 - Keep `docs/getting-started.md` suitable for non-technical users and AI-assisted installation; move implementation detail to the README or troubleshooting guide.

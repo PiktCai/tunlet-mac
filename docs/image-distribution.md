@@ -1,6 +1,6 @@
 # 运行文件分发
 
-MicroVM 不依赖 OCI 仓库。公开发行物分为两部分：
+MicroVM 不依赖 OCI 仓库。公开 MicroVM 底座发行物分为两部分：
 
 - `vmlinux-<arch>`：Linux 内核。
 - `tunlet-base-<arch>.tar.zst`：开源动态库、supervisor、vsock 桥接器和启动脚本。
@@ -17,7 +17,7 @@ MicroVM 不依赖 OCI 仓库。公开发行物分为两部分：
   rootfs.sqsh
 ```
 
-另一台设备仍需安装 Tunlet 命令及宿主机启动器。账号设置与钥匙串密码应单独配置。不要复制会话令牌、临时凭据或运行日志。
+另一台设备仍需安装 Tunlet 图形应用或命令行版及宿主机启动器。账号设置与钥匙串密码应单独配置。不要复制会话令牌、临时凭据或运行日志。
 
 ## 维护者构建
 

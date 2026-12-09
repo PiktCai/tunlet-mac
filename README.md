@@ -16,24 +16,28 @@
 
 Tunlet 从官方 Linux 安装包提取运行组件，在 macOS 原生虚拟机中运行。Rust supervisor 负责登录、短信验证和 SOCKS5，vsock 将接口转发到宿主机。压缩根文件系统只读挂载，运行时写入内存，停止后释放。
 
-## 环境
+## 图形界面（推荐）
 
-- Apple Silicon Mac
-- macOS 13 或更高版本
-- Xcode Command Line Tools（提供 Swift 编译器）
-- SquashFS 和 zstd 打包工具
-- 可用的 aTrust 账号
+适用于 Apple Silicon Mac。当前图形版为预览发行版，在 macOS 27 上测试；发行包的最低系统版本见 Release 说明。
 
-准备构建工具：
+从 [GUI 预览发行版](https://github.com/PiktCai/tunlet-mac/releases/tag/v0.1.10) 下载 DMG，将 Tunlet 拖入“应用程序”。无需安装 Homebrew、Xcode 或其他代理客户端。
+
+首次打开后依次下载运行环境、登录、选择密码保存方式。日常使用菜单栏图标连接或断开，默认随连接启用系统代理，断开时恢复原设置；高级用户可选择仅连接模式。
+
+详见 [图形界面使用指南](docs/gui.md)。
+
+## 命令行版
+
+适用于 Apple Silicon Mac、macOS 13 或更高版本。需要 Swift Command Line Tools、SquashFS、zstd 和可用的 aTrust 账号：
 
 ```bash
 xcode-select --install
 brew install squashfs zstd
 ```
 
-不熟悉命令行，或者准备交给 AI Agent 操作，可以直接阅读[一步步使用指南](docs/getting-started.md)。
+不熟悉命令行，或准备交给 AI Agent 操作，可阅读[一步步使用指南](docs/getting-started.md)。
 
-## 安装
+### 安装
 
 复制下面一行到终端：
 
@@ -83,7 +87,7 @@ SHA-256: c8c0c0add77c21abb72ae912b1ac01c2cad6cf0fc439a4b64545100153b0cf31
 
 不同服务端可能要求不同客户端版本。已验证版本无法登录时，应改用所在机构提供的安装包。
 
-## 使用
+### 使用
 
 ```bash
 tunlet start
@@ -129,7 +133,7 @@ tunlet credentials status
 tunlet credentials forget
 ```
 
-## 空间管理
+### 空间管理
 
 MicroVM 直接挂载压缩文件，不保留解包快照。当前 ARM64 构建的根文件系统约 85 MiB、内核约 24 MiB（合计约 109 MiB），另有很小的启动器和账号设置。运行时分配的内存会在停止后释放，不计入磁盘占用。
 
@@ -142,7 +146,7 @@ tunlet reclaim
 
 下次使用前运行 `tunlet install` 恢复运行文件。下载、解包和编译产生的临时文件会自动清理。
 
-## 卸载
+### 卸载
 
 ```bash
 tunlet uninstall --dry-run
@@ -153,7 +157,7 @@ tunlet uninstall
 
 ## 镜像分发
 
-公开发行物只包含开源内核和运行底座，完整镜像在用户本机组装。迁移方法见[镜像分发](docs/image-distribution.md)。
+公开发行物包含 Tunlet 应用、开源内核和运行底座；完整运行镜像只在用户本机组装。迁移方法见[镜像分发](docs/image-distribution.md)。
 
 ## 安全与拓展
 

@@ -1,8 +1,11 @@
-# macOS 图形界面（开发分支）
+# macOS 图形界面
 
 Tunlet GUI 是菜单栏优先的独立 macOS 应用。与命令行版本共享运行数据目录、钥匙串服务和登录流程，但应用不依赖全局 `tunlet` 命令。
 
-## 使用
+## 安装与使用
+
+从 [GUI 预览发行版](https://github.com/PiktCai/tunlet-mac/releases/tag/v0.1.10) 下载 DMG。当前安装包使用本地临时签名，未经过 Apple 公证；最低系统版本及校验值见发行说明。不要安装来源不明的副本。
+
 
 1. 打开 Tunlet DMG，将 `Tunlet.app` 拖入 Applications 并打开。
 2. 首次使用先下载并准备运行环境，也可选择机构提供的本地安装包。下载显示总进度、速度和预计剩余时间，可取消并清理临时文件。开源底座自动选择可信来源并校验文件；最终保存阶段不可取消。
@@ -15,12 +18,13 @@ Tunlet GUI 是菜单栏优先的独立 macOS 应用。与命令行版本共享�
 
 ## 开发者构建
 
-仅构建者需要 Swift Command Line Tools 和 Homebrew 提供的 squashfs、zstd 及其库。应用将这些工具和签名后的本机辅助组件内置，不需要用户另行安装 Homebrew 或完整 Xcode。
+仅构建者需要支持 macOS 26 SDK 的 Swift Command Line Tools、Homebrew 提供的 squashfs、zstd 及其库，以及 uv（临时构建 DMG 布局）。应用将这些工具和签名后的本机辅助组件内置，不需要用户另行安装 Homebrew 或完整 Xcode。
 
 ```bash
 bash scripts/build-gui-dmg.sh
 open .local/dist/Tunlet.dmg
 bash scripts/test-gui.sh
+python3 scripts/collect-gui-sources.py .local/dist/Tunlet-third-party-sources.tar.gz
 ```
 
-GUI 源码部署下限为 macOS 15；实际应用最低系统版本由构建工具链及打包工具共同决定，并写入应用信息。CLI 的 macOS 13 下限不受影响。当前本地开发包在 macOS 27 上验证；正式分发前需在目标最低版本上验证，并完成签名、公证及第三方组件的对应源码与许可分发。当前本地构建不是正式公证发行物。
+GUI 源码部署下限为 macOS 15；实际应用最低系统版本由构建工具链及打包工具共同决定，并写入应用信息。CLI 的 macOS 13 下限不受影响。当前本地开发包在 macOS 27 上验证；正式发行前需要在目标最低版本上验证并完成 Developer ID 签名和公证。预览发行版同时提供第三方组件的对应源码、许可证和构建配方。
