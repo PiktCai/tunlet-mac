@@ -227,47 +227,55 @@ extension View {
 }
 
 
-// A small monochrome version of the app icon; AppKit tints template images
-// to match the menu bar in both appearance modes.
+// Closed circular passage, with matching outline and filled states.
+// AppKit tints this template to the current menu-bar appearance.
 enum TunletMenuIcon {
     static func image(connected: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: 19, height: 18), flipped: false) { _ in
-            func arch(left: CGFloat, right: CGFloat, spring: CGFloat, base: CGFloat) -> NSBezierPath {
-                let center = (left + right) / 2
-                let radius = (right - left) / 2
-                let k = radius * 0.5522847498
-                let path = NSBezierPath()
-                path.move(to: NSPoint(x: left, y: base))
-                path.line(to: NSPoint(x: left, y: spring))
-                path.curve(to: NSPoint(x: center, y: spring + radius),
-                           controlPoint1: NSPoint(x: left, y: spring + k),
-                           controlPoint2: NSPoint(x: center - k, y: spring + radius))
-                path.curve(to: NSPoint(x: right, y: spring),
-                           controlPoint1: NSPoint(x: center + k, y: spring + radius),
-                           controlPoint2: NSPoint(x: right, y: spring + k))
-                path.line(to: NSPoint(x: right, y: base))
-                return path
-            }
-            NSColor.black.setStroke()
-            NSColor.black.setFill()
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            let bounds = NSRect(x: 1.5, y: 1.5, width: 15, height: 15)
+            let circle = NSBezierPath(ovalIn: connected ? bounds : bounds.insetBy(dx: 0.7, dy: 0.7))
+            // The round throat opens into a gently widening, perspective passage.
+            let passage = NSBezierPath()
+            passage.move(to: NSPoint(x: connected ? 4.4 : 3.5, y: connected ? 3.7 : 0))
+            passage.line(to: NSPoint(x: 6.85, y: 6.0))
+            passage.curve(to: NSPoint(x: 6.4, y: 8.4),
+                          controlPoint1: NSPoint(x: 6.45, y: 6.65),
+                          controlPoint2: NSPoint(x: 6.4, y: 7.55))
+            passage.curve(to: NSPoint(x: 9, y: 11),
+                          controlPoint1: NSPoint(x: 6.4, y: 9.84),
+                          controlPoint2: NSPoint(x: 7.56, y: 11))
+            passage.curve(to: NSPoint(x: 11.6, y: 8.4),
+                          controlPoint1: NSPoint(x: 10.44, y: 11),
+                          controlPoint2: NSPoint(x: 11.6, y: 9.84))
+            passage.curve(to: NSPoint(x: 11.15, y: 6),
+                          controlPoint1: NSPoint(x: 11.6, y: 7.55),
+                          controlPoint2: NSPoint(x: 11.55, y: 6.65))
+            passage.line(to: NSPoint(x: connected ? 13.6 : 14.5, y: connected ? 3.7 : 0))
             if connected {
-                let outer = arch(left: 1.8, right: 17.2, spring: 8.3, base: 2)
-                outer.close()
-                let opening = arch(left: 5, right: 14, spring: 8.3, base: 2)
-                opening.close()
-                outer.append(opening)
-                outer.windingRule = .evenOdd
-                outer.fill()
-                NSBezierPath(ovalIn: NSRect(x: 8, y: 5, width: 3, height: 3)).fill()
+                passage.curve(to: NSPoint(x: 4.4, y: 3.7),
+                              controlPoint1: NSPoint(x: 11.1, y: 2.5),
+                              controlPoint2: NSPoint(x: 6.9, y: 2.5))
+            }
+            passage.close()
+
+            NSColor.black.setFill()
+            NSColor.black.setStroke()
+            NSGraphicsContext.saveGraphicsState()
+            circle.addClip()
+            if connected {
+                let silhouette = NSBezierPath(ovalIn: bounds)
+                silhouette.append(passage)
+                silhouette.windingRule = .evenOdd
+                silhouette.fill()
             } else {
-                let path = arch(left: 2.5, right: 16.5, spring: 8.3, base: 2.8)
-                path.lineWidth = 1.7
-                path.lineCapStyle = .round
-                path.stroke()
-                let inner = arch(left: 6.5, right: 12.5, spring: 8.3, base: 2.8)
-                inner.lineWidth = 1.35
-                inner.lineCapStyle = .round
-                inner.stroke()
+                passage.lineWidth = 1.4
+                passage.lineJoinStyle = .round
+                passage.stroke()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            if !connected {
+                circle.lineWidth = 1.4
+                circle.stroke()
             }
             return true
         }
