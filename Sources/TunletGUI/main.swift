@@ -837,9 +837,8 @@ struct TunnelOnlyModeRow: View {
             .popover(isPresented: $help.visible, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("仅连接模式").font(.headline)
-                    Text("关闭（推荐）：连接后自动启用系统代理，断开时恢复原设置。")
-                    Text("开启：仅建立连接，不修改系统代理，适合使用 Clash 等工具的高级用户。")
-                    Text("如不确定，请保持关闭。").foregroundStyle(.secondary)
+                    Text("关闭（推荐）：连接时启用系统代理，断开后恢复。")
+                    Text("开启：仅建立连接，适合自行配置代理的用户。")
                 }
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
