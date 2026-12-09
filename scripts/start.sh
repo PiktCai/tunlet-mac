@@ -104,7 +104,7 @@ fi
 gui_event keychain
 password=""
 password_source="manual"
-if [[ -x "${CREDENTIAL_HELPER}" ]]; then
+if [[ -x "${CREDENTIAL_HELPER}" && ! ("${TUNLET_GUI_EVENTS:-0}" == 1 && "${TUNLET_GUI_MANUAL_PASSWORD:-0}" == 1) ]]; then
   tunlet_ui_step "正在检查 macOS 钥匙串…" "Checking macOS Keychain..."
   if password="$("${CREDENTIAL_HELPER}" read \
     --server "${server}" \
@@ -227,8 +227,14 @@ if [[ "${response}" == *'"connected":true'* ]]; then
     printf '%s\n' "$(tunlet_text '  2. 自动读取，不再确认' '  2. Load automatically without confirmation')"
     printf '%s\n' "$(tunlet_text '  3. 不保存' '  3. Do not save')"
     gui_event save
-    read -r -p "$(tunlet_ui_prompt '选择 [1]：' 'Choice [1]: ')" save_choice
-    save_choice="${save_choice:-1}"
+    if ! read -r -p "$(tunlet_ui_prompt '选择 [1]：' 'Choice [1]: ')" save_choice; then
+      save_choice=3
+    fi
+    if [[ "${TUNLET_GUI_EVENTS:-0}" == 1 ]]; then
+      save_choice="${save_choice:-3}"
+    else
+      save_choice="${save_choice:-1}"
+    fi
     credential_mode=""
     case "${save_choice}" in
       1) credential_mode="touch-id" ;;

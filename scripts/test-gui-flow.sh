@@ -34,8 +34,8 @@ MOCK
 cat > "$work/state/bin/tunlet-credentials" <<'MOCK'
 #!/bin/sh
 case "$1" in
-  read) exit 1 ;;
-  save) test "$(cat)" = "fixture-password" ;;
+  read) if [ -n "${READ_SENTINEL:-}" ]; then touch "$READ_SENTINEL"; printf "unexpected-saved-password"; else exit 1; fi ;;
+  save) if [ -n "${SAVE_SENTINEL:-}" ]; then touch "$SAVE_SENTINEL"; fi; test "$(cat)" = "fixture-password" ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -49,3 +49,20 @@ expected=$'TUNLET_EVENT:keychain\nTUNLET_EVENT:password\nTUNLET_EVENT:starting\n
 ! grep -q 'fixture-password\|123456' <<< "$output"
 [[ "$(cat "$work/state/server")" == https://vpn.example.test ]]
 echo 'Synthetic GUI authentication protocol passed (password, SMS, save, connected).'
+
+# The explicit onboarding password bypasses Keychain reads. A closed or empty
+# GUI save response must not create a saved credential.
+export READ_SENTINEL="$work/read-called"
+output="$(printf 'vpn.example.test\nfixture-user\nfixture-password\n123456\n3\n' | TUNLET_GUI_MANUAL_PASSWORD=1 bash "$work/core/scripts/start.sh")"
+[[ ! -e "$READ_SENTINEL" ]]
+[[ "$(grep '^TUNLET_EVENT:' <<< "$output")" == "$expected" ]]
+! grep -q 'fixture-password\|123456' <<< "$output"
+echo 'Explicit first-run password protocol passed.'
+
+export SAVE_SENTINEL="$work/save-called"
+for response in '' $'\n'; do
+  output="$(printf 'vpn.example.test\nfixture-user\nfixture-password\n123456\n%s' "$response" | TUNLET_GUI_MANUAL_PASSWORD=1 bash "$work/core/scripts/start.sh")"
+  [[ ! -e "$SAVE_SENTINEL" ]]
+  [[ "$(grep '^TUNLET_EVENT:' <<< "$output")" == "$expected" ]]
+done
+echo 'Missing GUI save consent does not store password.'

@@ -9,7 +9,10 @@ final class ConnectionModel: ObservableObject {
     @Published var username = ""
     @Published var password = ""
     @Published var sms = ""
-    @Published var saveMode = 1
+    @Published var onboarding = false
+    @Published var tunnelOnly = UserDefaults.standard.bool(forKey: "tunnelOnly") {
+        didSet { UserDefaults.standard.set(tunnelOnly, forKey: "tunnelOnly") }
+    }
     @Published var phase: Phase = .idle
     @Published var connected = false
     @Published var running = false
@@ -21,6 +24,7 @@ final class ConnectionModel: ObservableObject {
     @Published var setupStage: SetupStage = .initializing
     @Published var cancellingSetup = false
     @Published var confirmUninstall = false
+    @Published var confirmPasswordSave = false
     @Published var settingsNotice = ""
     @Published var settingsFailed = false
     private var setupParser = SetupEventParser()
@@ -32,6 +36,8 @@ final class ConnectionModel: ObservableObject {
     private var refreshing = false
     private var attemptedRecovery = false
     private var quitAfterStopping = false
+    private var enableProxyOnSuccess = false
+    private var enteredPasswordPending = false
     private let home = FileManager.default.homeDirectoryForCurrentUser
 
     var core: URL { Bundle.main.resourceURL!.appendingPathComponent("core") }
@@ -41,6 +47,7 @@ final class ConnectionModel: ObservableObject {
     private var previewRuntime: Bool?
     init(previewRuntime: Bool) {
         self.previewRuntime = previewRuntime
+        onboarding = !previewRuntime
         server = "https://vpn.example.edu.cn"; username = "demo-user"
         message = "准备就绪"
     }
@@ -74,6 +81,7 @@ final class ConnectionModel: ObservableObject {
         let state = home.appendingPathComponent("Library/Application Support/Tunlet/state")
         server = readSetting(state.appendingPathComponent("server"))
         username = readSetting(state.appendingPathComponent("username"))
+        onboarding = !runtimeReady || server.isEmpty || username.isEmpty
         proxyOwned = systemProxy.pending
         if proxyOwned { proxyMessage = "上次代理设置尚未恢复。" }
         refresh()
@@ -91,7 +99,7 @@ final class ConnectionModel: ObservableObject {
         task.executableURL = launcher
         task.arguments = ["--lang", "en", argument] + extra
         var env = ProcessInfo.processInfo.environment
-        for key in ["TUNLET_INSTALL_ROOT", "TUNLET_OPERATION_LOCK_PATH", "TUNLET_MICROVM_ASSETS", "ATRUST_SERVER_DEFAULT", "ATRUST_USERNAME_DEFAULT"] {
+        for key in ["TUNLET_INSTALL_ROOT", "TUNLET_OPERATION_LOCK_PATH", "TUNLET_MICROVM_ASSETS", "ATRUST_SERVER_DEFAULT", "ATRUST_USERNAME_DEFAULT", "TUNLET_GUI_MANUAL_PASSWORD"] {
             env.removeValue(forKey: key)
         }
         env["PATH"] = core.appendingPathComponent("tools/bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin"
@@ -124,11 +132,16 @@ final class ConnectionModel: ObservableObject {
                 guard let self else { return }
                 self.refreshing = false
                 guard let status = TunnelStatus.parse(text) else {
+                    self.enableProxyOnSuccess = false
                     self.failed = true; self.message = "无法读取连接状态。"; return
                 }
                 self.running = status != .stopped
                 self.connected = status == .connected
                 self.proxyOwned = self.systemProxy.pending
+                let shouldEnable = self.enableProxyOnSuccess
+                self.enableProxyOnSuccess = false
+                if self.connected && shouldEnable && !self.proxyOwned { self.toggleProxy() }
+                if self.connected && self.onboarding { self.onboarding = false }
                 if self.proxyOwned && !self.connected && !self.attemptedRecovery {
                     self.attemptedRecovery = true
                     self.toggleProxy()
@@ -141,7 +154,7 @@ final class ConnectionModel: ObservableObject {
             }
         }
         do { try task.run() } catch {
-            refreshing = false; message = "无法读取 Tunlet 状态。"; failed = true
+            refreshing = false; enableProxyOnSuccess = false; message = "无法读取 Tunlet 状态。"; failed = true
         }
     }
 
@@ -225,11 +238,19 @@ final class ConnectionModel: ObservableObject {
         }
     }
 
-    func connect() {
+    func connect(manualPassword: Bool = false) {
         guard canConnect, !server.contains("\n"), !username.contains("\n") else { return }
-        failed = false; phase = .starting; message = "正在检查钥匙串…"
+        guard !manualPassword || (!password.isEmpty && !password.contains(where: \.isNewline)) else { return }
+        enableProxyOnSuccess = !tunnelOnly
+        enteredPasswordPending = manualPassword
+        failed = false; phase = .starting; message = "正在连接…"
         parser = GUIEventParser()
         let task = makeProcess("start")
+        if manualPassword {
+            var env = task.environment ?? [:]
+            env["TUNLET_GUI_MANUAL_PASSWORD"] = "1"
+            task.environment = env
+        }
         let pipe = Pipe(), output = Pipe()
         task.standardInput = pipe
         task.standardOutput = output
@@ -247,7 +268,9 @@ final class ConnectionModel: ObservableObject {
                 self.input?.fileHandleForWriting.closeFile()
                 self.input = nil; self.process = nil; self.password = ""; self.sms = ""
                 self.phase = .idle
-                if exitCode != 0 { self.failed = true; self.message = "连接未完成，请检查认证信息或停止当前会话后重试。" }
+                self.confirmPasswordSave = false
+                self.enteredPasswordPending = false
+                if exitCode != 0 { self.enableProxyOnSuccess = false; self.failed = true; self.message = "连接未完成，请检查认证信息或停止当前会话后重试。" }
                 self.refresh()
             }
         }
@@ -256,7 +279,7 @@ final class ConnectionModel: ObservableObject {
             send(server + "\n" + username)
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
-            phase = .idle; process = nil; input = nil; failed = true; message = "无法启动 Tunlet。"
+            phase = .idle; process = nil; input = nil; password = ""; enteredPasswordPending = false; enableProxyOnSuccess = false; failed = true; message = "无法启动 Tunlet。"
         }
     }
 
@@ -265,9 +288,16 @@ final class ConnectionModel: ObservableObject {
         for event in parser.feed(data) {
             switch event {
             case .keychain: if phase == .starting { message = "正在检查钥匙串…" }
-            case .password: if phase == .starting { phase = .password; message = "请输入 aTrust 密码" }
+            case .password:
+                if phase == .starting {
+                    phase = .password; message = "请输入 aTrust 密码"
+                    if enteredPasswordPending {
+                        enteredPasswordPending = false
+                        submitPassword()
+                    }
+                }
             case .sms: if phase == .starting { phase = .sms; message = "请输入手机收到的验证码" }
-            case .save: if phase == .starting { phase = .save; message = "选择密码保存方式" }
+            case .save: if phase == .starting { phase = .save; message = "选择密码保存方式"; confirmPasswordSave = true }
             case .starting, .authenticating: if phase == .starting { message = "正在启动并认证…" }
             case .connected: message = "连接成功"
             case .failed: failed = true
@@ -288,10 +318,10 @@ final class ConnectionModel: ObservableObject {
         guard phase == .sms, (4...8).contains(sms.count), sms.allSatisfy(\.isNumber) else { return }
         let value = sms; sms = ""; phase = .starting; message = "正在验证…"; send(value)
     }
-    func submitSave() { guard phase == .save else { return }; phase = .starting; send(String(saveMode)) }
+    func submitSave(_ choice: Int) { guard phase == .save else { return }; confirmPasswordSave = false; phase = .starting; send(String(choice)) }
     func cancelInput() {
         guard phase == .password || phase == .sms || phase == .save else { return }
-        if phase == .save { saveMode = 3; submitSave(); return }
+        if phase == .save { submitSave(3); return }
         phase = .starting; send("")
     }
     func toggleProxy() {
@@ -367,11 +397,12 @@ final class ConnectionModel: ObservableObject {
                 self.failed = task.terminationStatus != 0
                 if !self.failed {
                     self.server = ""; self.username = ""; self.password = ""; self.sms = ""
-                    self.saveMode = 1
+                    self.onboarding = true
                     self.running = false; self.connected = false
                     self.proxyOwned = false; self.proxyMessage = ""
                     self.transfer = nil; self.cancellingSetup = false
                     UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "io.github.piktcai.tunlet.gui")
+                    self.tunnelOnly = false
                     self.message = "运行环境和数据已删除，可重新开始使用。"
                     self.settingsNotice = self.message
                 } else {
@@ -474,38 +505,29 @@ struct ConnectionPanel: View {
             .padding(.top, 2)
             .padding(.bottom, 2)
 
-            if model.runtimeReady {
+            if model.connected {
                 TunletInsetGroup {
                     TunletInsetRow {
-                        TunletIconBadge(
-                            systemImage: "globe",
-                            tone: model.proxyOwned ? .proxySolid : .neutral
-                        )
+                        TunletIconBadge(systemImage: model.proxyOwned ? "globe" : "network")
                     } center: {
-                        Text("系统代理")
-                            .font(.system(size: 13, weight: .medium))
+                        Text(model.proxyOwned ? "系统代理已启用" : "仅连接（系统代理未启用）")
+                            .font(.callout)
                     } trailing: {
-                        Toggle("系统代理", isOn: Binding(get: { model.proxyOwned }, set: { _ in model.toggleProxy() }))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .disabled(model.busy || (!model.connected && !model.proxyOwned))
+                        if !model.proxyOwned {
+                            Button("启用") { model.toggleProxy() }
+                                .tunletSecondaryButton(controlSize: .small)
+                                .disabled(model.busy)
+                        }
                     }
-
-                    TunletInsetDivider()
-
-                    TunletInsetRow {
-                        TunletIconBadge(
-                            systemImage: "network",
-                            tone: model.connected ? .accent : .neutral
-                        )
-                    } center: {
-                        Text("127.0.0.1:11080")
-                            .font(.system(size: 13, weight: .medium, design: .monospaced))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    } trailing: {
-                        TunletCopyPill(text: "127.0.0.1:11080")
+                    if model.tunnelOnly {
+                        TunletInsetDivider()
+                        TunletInsetRow {
+                            TunletIconBadge(systemImage: "network")
+                        } center: {
+                            Text("127.0.0.1:11080").monospacedDigit()
+                        } trailing: {
+                            TunletCopyPill(text: "127.0.0.1:11080")
+                        }
                     }
                 }
             }
@@ -559,7 +581,12 @@ struct ConnectionPanel: View {
 
     @ViewBuilder
     private var primaryActionButton: some View {
-        if authPending {
+        if model.onboarding {
+            Button { openSettings() } label: {
+                Text("开始使用").frame(maxWidth: .infinity)
+            }
+            .tunletPrimaryButton()
+        } else if authPending {
             Button { openAuthentication() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "person.badge.key.fill")
@@ -603,7 +630,7 @@ struct ConnectionPanel: View {
                 HStack(spacing: 6) {
                     Image(systemName: "power")
                         .font(.system(size: 13, weight: .medium))
-                    Text("连接")
+                    Text(model.tunnelOnly ? "连接" : "连接并启用系统代理")
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -637,19 +664,6 @@ struct AuthenticationView: View {
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
     }
-
-    private struct SaveOption: Identifiable {
-        let id: Int
-        let title: String
-        let tag: String?
-        let subtitle: String
-    }
-
-    private let saveOptions: [SaveOption] = [
-        SaveOption(id: 1, title: "Touch ID 确认", tag: "推荐", subtitle: "每次连接前请求生物或系统认证"),
-        SaveOption(id: 2, title: "自动读取", tag: nil, subtitle: "连接时静默读取，无需确认"),
-        SaveOption(id: 3, title: "不保存", tag: nil, subtitle: "仅本次使用，下次手动输入")
-    ]
 
     var body: some View {
         VStack(spacing: 14) {
@@ -702,29 +716,7 @@ struct AuthenticationView: View {
                 }
 
             case .save:
-                authHero(icon: "touchid", title: "保存密码到钥匙串？", subtitle: "")
-
-                Picker("密码保存方式", selection: $model.saveMode) {
-                    ForEach(saveOptions) { option in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(option.title + (option.tag.map { "（" + $0 + "）" } ?? ""))
-                            Text(option.subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .tag(option.id)
-                    }
-                }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button { model.submitSave() } label: {
-                    Text("完成").frame(maxWidth: .infinity)
-                }
-                .keyboardShortcut(.defaultAction)
-                .tunletPrimaryButton(controlSize: .large)
-
+                authHero(icon: "checkmark.shield", title: "已连接", subtitle: accountSubtitle)
             default:
                 VStack(spacing: 12) {
                     if model.failed {
@@ -770,6 +762,7 @@ struct AuthenticationView: View {
         }
         .padding(24)
         .frame(width: 360)
+        .modifier(PasswordSavePrompt(model: model))
         .onAppear { focus = true }
         .onChange(of: model.phase) { focus = true }
         .onChange(of: model.connected) {
@@ -799,6 +792,142 @@ struct AuthenticationView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 2)
     }
+}
+
+struct PasswordSavePrompt: ViewModifier {
+    @ObservedObject var model: ConnectionModel
+    func body(content: Content) -> some View {
+        content
+            .onAppear { if model.phase == .save { model.confirmPasswordSave = true } }
+            .alert("连接成功，保存密码？", isPresented: $model.confirmPasswordSave) {
+                Button("使用 Touch ID") { model.submitSave(1) }.keyboardShortcut(.defaultAction)
+                Button("自动读取") { model.submitSave(2) }
+                Button("不保存", role: .cancel) { model.submitSave(3) }
+            } message: {
+                Text("密码可保存在 macOS 钥匙串中。推荐每次连接时使用 Touch ID 确认。")
+            }
+    }
+}
+
+struct OnboardingView: View {
+    @ObservedObject var model: ConnectionModel
+    @FocusState private var focus: Bool
+    private var hasAccount: Bool {
+        !model.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !model.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 52, height: 52)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.runtimeReady ? "连接 Tunlet" : "欢迎使用 Tunlet").font(.title2.weight(.semibold))
+                    Text(model.runtimeReady ? "第二步 · 登录" : "第一步 · 准备运行环境").foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            if !model.runtimeReady || model.phase == .preparing {
+                if model.phase == .preparing {
+                    SetupProgressView(model: model)
+                } else {
+                    TunletActions {
+                        Button { model.prepare() } label: { Text("开始下载").frame(maxWidth: .infinity) }
+                            .tunletPrimaryButton(controlSize: .large)
+                            .disabled(model.busy)
+                        Button { chooseTunletPackage(model) } label: {
+                            Image(systemName: "folder").accessibilityLabel("选择本地安装包")
+                        }.tunletSecondaryButton(controlSize: .large).help("选择本地安装包").disabled(model.busy)
+                    }
+                }
+            } else if model.phase == .sms || model.phase == .password {
+                VStack(alignment: .leading, spacing: 8) {
+                    if model.phase == .sms {
+                        Text("输入短信验证码").font(.headline)
+                        TextField("验证码", text: $model.sms).textFieldStyle(.roundedBorder).controlSize(.large).focused($focus)
+                    } else {
+                        Text("输入密码").font(.headline)
+                        SecureField("密码", text: $model.password).textFieldStyle(.roundedBorder).controlSize(.large).focused($focus)
+                    }
+                    TunletActions {
+                        Button { model.cancelInput() } label: { Text("取消").frame(maxWidth: .infinity) }
+                            .tunletSecondaryButton(controlSize: .large).keyboardShortcut(.cancelAction)
+                        Button {
+                            if model.phase == .sms { model.submitSMS() } else { model.submitPassword() }
+                        } label: { Text("继续").frame(maxWidth: .infinity) }
+                            .tunletPrimaryButton(controlSize: .large).keyboardShortcut(.defaultAction)
+                    }
+                }
+            } else if model.busy {
+                HStack {
+                    if model.phase == .save { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                    else { ProgressView().controlSize(.small) }
+                    Text(model.phase == .save ? "连接成功" : model.message)
+                }
+            } else {
+                TunletInsetGroup {
+                    TunletInsetRow { TunletIconBadge(systemImage: "server.rack") } center: {
+                        TextField("vpn.example.edu.cn", text: $model.server).textFieldStyle(.roundedBorder).controlSize(.large).accessibilityLabel("服务器")
+                    }
+                    TunletInsetDivider()
+                    TunletInsetRow { TunletIconBadge(systemImage: "person") } center: {
+                        TextField("账号", text: $model.username).textFieldStyle(.roundedBorder).controlSize(.large)
+                    }
+                    TunletInsetDivider()
+                    TunletInsetRow { TunletIconBadge(systemImage: "lock") } center: {
+                        SecureField("密码", text: $model.password).textFieldStyle(.roundedBorder).controlSize(.large)
+                    }
+                }
+                HStack {
+                    Text("仅连接（不启用系统代理）").font(.callout)
+                    Spacer()
+                    Toggle("仅连接（不启用系统代理）", isOn: $model.tunnelOnly)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                Button {
+                    model.connect(manualPassword: true)
+                } label: {
+                    Text(model.tunnelOnly ? "连接" : "连接并启用系统代理").frame(maxWidth: .infinity)
+                }
+                .tunletPrimaryButton(controlSize: .large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!hasAccount || model.password.isEmpty || !model.canConnect)
+                if model.running {
+                    Button("停止当前会话并重试") { model.disconnect() }.tunletSecondaryButton()
+                }
+            }
+            if model.failed {
+                TunletNoticeStrip(systemImage: "exclamationmark.circle", message: model.message, tone: .danger)
+            } else if !model.runtimeReady && !model.busy && !model.settingsNotice.isEmpty {
+                Text(model.settingsNotice).font(.caption).foregroundStyle(.secondary)
+            }
+            if model.runtimeReady && !model.busy {
+                Button { model.confirmUninstall = true } label: {
+                    Label("清除数据…", systemImage: "trash")
+                }
+                .tunletSecondaryButton(controlSize: .small)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+        .modifier(PasswordSavePrompt(model: model))
+        .onChange(of: model.phase) { focus = true }
+        .alert("清除运行环境与数据？", isPresented: $model.confirmUninstall) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) { model.uninstallRuntime() }
+        } message: {
+            Text("将删除运行环境、账号、钥匙串密码和缓存。应用本身保留。")
+        }
+    }
+}
+
+@MainActor
+private func chooseTunletPackage(_ model: ConnectionModel) {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = false
+    panel.canChooseDirectories = false
+    panel.message = "选择机构提供的 aTrust .deb 或 .zip 安装包"
+    if panel.runModal() == .OK, let url = panel.url { model.prepare(package: url) }
 }
 
 struct SettingsView: View {
@@ -860,7 +989,7 @@ struct SettingsView: View {
                 }
 
                 if model.phase == .preparing {
-                    setupProgressCard
+                    SetupProgressView(model: model)
                 } else if model.runtimeReady {
                     TunletInsetGroup {
                         HStack {
@@ -877,7 +1006,7 @@ struct SettingsView: View {
                         }
                         .tunletPrimaryButton(controlSize: .large)
                         .disabled(model.busy)
-                        Button { choosePackage() } label: {
+                        Button { chooseTunletPackage(model) } label: {
                             Image(systemName: "folder")
                                 .frame(width: 22)
                                 .accessibilityLabel("本地安装包")
@@ -887,6 +1016,17 @@ struct SettingsView: View {
                         .disabled(model.busy)
                     }
                 }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("连接方式").font(.headline)
+                HStack {
+                    Text("仅连接（不启用系统代理）").font(.callout)
+                    Spacer()
+                    Toggle("仅连接（不启用系统代理）", isOn: $model.tunnelOnly)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                .disabled(model.busy || model.running)
             }
 
             Divider()
@@ -919,6 +1059,10 @@ struct SettingsView: View {
         .onAppear { model.refresh() }
     }
 
+}
+
+struct SetupProgressView: View {
+    @ObservedObject var model: ConnectionModel
     private var progressTitle: String {
         if model.cancellingSetup { return "正在取消…" }
         switch model.setupStage {
@@ -929,7 +1073,7 @@ struct SettingsView: View {
         }
     }
 
-    private var setupProgressCard: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             TunletInsetGroup {
                 VStack(alignment: .leading, spacing: 8) {
@@ -967,14 +1111,8 @@ struct SettingsView: View {
         }
     }
 
-    private func choosePackage() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.message = "选择机构提供的 aTrust .deb 或 .zip 安装包"
-        if panel.runModal() == .OK, let url = panel.url { model.prepare(package: url) }
-    }
 }
+
 
 #if !TUNLET_UI_PREVIEW
 @main
@@ -986,10 +1124,14 @@ struct TunletGUI: App {
         }.menuBarExtraStyle(.window)
         Window("Tunlet 认证", id: "authentication") {
             AuthenticationView(model: model)
-        }.windowResizability(.contentSize).defaultLaunchBehavior(.suppressed)
+        }.windowStyle(.hiddenTitleBar).windowResizability(.contentSize).defaultLaunchBehavior(.suppressed)
         Window("Tunlet 设置", id: "settings") {
-            SettingsView(model: model)
-        }.windowResizability(.contentSize)
+            if model.onboarding {
+                OnboardingView(model: model)
+            } else {
+                SettingsView(model: model)
+            }
+        }.windowStyle(.hiddenTitleBar).windowResizability(.contentSize)
             .commands {
                 CommandGroup(replacing: .appTermination) {
                     Button("退出 Tunlet") { model.quit() }.keyboardShortcut("q")

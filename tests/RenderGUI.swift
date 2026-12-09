@@ -22,6 +22,9 @@ struct RenderGUI {
         connected.message = "本地 SOCKS5 代理可用"
 
         let initial = ConnectionModel(previewRuntime: false)
+        let login = ConnectionModel(previewRuntime: true)
+        login.onboarding = true
+        login.password = "fixture-password"
 
         let progressModel = ConnectionModel(previewRuntime: false)
         progressModel.phase = .preparing
@@ -43,15 +46,15 @@ struct RenderGUI {
 
         let authSave = ConnectionModel(previewRuntime: true)
         authSave.phase = .save
-        authSave.saveMode = 1
         authSave.message = "选择密码保存方式"
 
         try render(ConnectionPanel(model: ready), to: dir.appendingPathComponent("menu.png"), scheme: .light)
         try render(ConnectionPanel(model: connected), to: dir.appendingPathComponent("menu-connected.png"), scheme: .light)
         try render(ConnectionPanel(model: ready), to: dir.appendingPathComponent("menu-dark.png"), scheme: .dark)
-        try render(SettingsView(model: initial), to: dir.appendingPathComponent("settings.png"), scheme: .light)
+        try render(OnboardingView(model: initial), to: dir.appendingPathComponent("settings.png"), scheme: .light)
+        try render(OnboardingView(model: login), to: dir.appendingPathComponent("onboarding-login.png"), scheme: .light)
         try render(SettingsView(model: ready), to: dir.appendingPathComponent("settings-ready.png"), scheme: .light)
-        try render(SettingsView(model: progressModel), to: dir.appendingPathComponent("settings-progress.png"), scheme: .dark)
+        try render(OnboardingView(model: progressModel), to: dir.appendingPathComponent("settings-progress.png"), scheme: .dark)
         try render(AuthenticationView(model: auth), to: dir.appendingPathComponent("auth.png"), scheme: .light)
         try render(AuthenticationView(model: authSave), to: dir.appendingPathComponent("auth-save.png"), scheme: .light)
     }
