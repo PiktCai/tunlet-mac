@@ -40,6 +40,6 @@ TUNLET_MICROVM_ASSETS=/absolute/path/to/assets ./tunlet setup /absolute/path/to/
 
 ## 国内发行镜像
 
-[Gitee 镜像](https://gitee.com/pikt/tunlet-mac/releases)只同步公开开源底座，不包含 aTrust 文件。维护者可以在本地终端临时设置 `GITEE_TOKEN`，然后运行 `bash scripts/sync-gitee-base.sh microvm-base-v2`。脚本校验 GitHub 的发行资产、同步公开主分支和标签，并在上传后重新读取公开下载文件进行比对。
+[Gitee 镜像](https://gitee.com/pikt/tunlet-mac/releases)只同步公开开源底座，不包含 aTrust 文件。维护者可以在本地终端临时设置 `GITEE_TOKEN`，然后运行 `bash scripts/sync-gitee-base.sh microvm-base-v3`。脚本校验 GitHub 的发行资产、同步公开主分支和标签，并在上传后重新读取公开下载文件进行比对。
 
 如需自动同步，可以在 GitHub 仓库 Actions Secrets 中设置 `GITEE_TOKEN`，然后手动运行 “Sync open-source base to Gitee” 工作流；由普通发布事件触发的正式底座发行版也会同步。未设置令牌时工作流不执行写入。

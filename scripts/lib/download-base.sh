@@ -9,8 +9,8 @@ tunlet_download_base_asset() {
   case "$arch:$file" in
     arm64:vmlinux-*) kind=kernel; total=24939008 ;;
     amd64:vmlinux-*) kind=kernel; total=10954240 ;;
-    arm64:tunlet-base-*) kind=base; total=37391577 ;;
-    amd64:tunlet-base-*) kind=base; total=38020838 ;;
+    arm64:tunlet-base-*) kind=base; total=37643593 ;;
+    amd64:tunlet-base-*) kind=base; total=37959098 ;;
     *) return 1 ;;
   esac
   tunlet_check_setup_cancel

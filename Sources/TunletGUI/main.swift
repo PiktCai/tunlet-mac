@@ -663,6 +663,13 @@ struct SettingsView: View {
                                 .foregroundStyle(TunletColor.connected)
                             Text("已就绪")
                             Spacer()
+                            Menu("重新准备") {
+                                Button("下载官方安装包并更新") { model.prepare() }
+                                Button("选择本地安装包…") { chooseTunletPackage(model) }
+                            }
+                            .fixedSize()
+                            .disabled(model.busy || model.running || model.refreshing || model.monitor.uncertain)
+                            .help("请先停止连接。重新准备会保留账号和钥匙串密码。")
                         }
                     }
                 } else {

@@ -26,7 +26,7 @@ Host (macOS 13+, arm64 / x86_64)
    - 开源运行底座 `tunlet-base-<arch>.tar.zst`（包含 `tunlet-supervisor`、`vsock-bridge`、`fake-getlogin.so`、`vm-init.sh`、精简 `busybox/ip/iptables` 及 Debian 基础运行库，**不含任何深信服文件**）
 2. **本机秒级拼装（`scripts/assemble-rootfs.sh`）**：用户本机直接用 `ar` + `tar` 解包官方 `.deb`，把 `resources/{bin,lib}` 合并进开源底座后，用 `mksquashfs` 压成只读 `rootfs.sqsh`。
 
-## 转发与回归验证（当前源码版）
+## 转发与回归验证
 
 Guest 的 vsock 桥接和 SOCKS 转发共用 `scripts/relay.rs`。每层每条连接使用一个工作线程，借助 Linux `poll` 等待双向读写。各方向最多缓冲 16 KiB，写完才读取下一块。单向 EOF 只关闭对端写入方向，反向流量仍可继续。空闲时间按两个方向最后一次进展计算。
 
@@ -37,7 +37,7 @@ rustc --edition=2021 --test scripts/supervisor.rs -o /tmp/tunlet-tests
 /tmp/tunlet-tests --ignored --exact tests::socks_worker_budget --nocapture
 ```
 
-在 macOS 上，`scripts/test-microvm-smoke.sh` 可选的第四个参数是本地编译的同架构 Linux 转发器。测试仅在临时镜像中替换组件，使用模拟认证和真实网络转发。常规安装仍使用锁定的已发布底座，更新 Guest 代码需要构建并校验新底座后再发布，不能覆盖既有版本。
+在 macOS 上，`scripts/test-microvm-smoke.sh` 可选的第四个参数是本地编译的同架构 Linux 转发器。测试仅在临时镜像中替换组件，使用模拟认证和真实网络转发。常规安装使用锁定的已发布底座，更新 Guest 代码需要构建并校验新底座后再发布，不能覆盖既有版本。
 
 ## 跨平台演进契约
 

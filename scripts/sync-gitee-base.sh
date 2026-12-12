@@ -2,7 +2,7 @@
 # Maintainer-only mirror of a public, immutable GitHub base release.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-tag="${1:-microvm-base-v2}"
+tag="${1:-microvm-base-v3}"
 [[ "$tag" =~ ^microvm-base-v[0-9]+$ ]] || { echo "Invalid base tag" >&2; exit 1; }
 [[ -n "${GITEE_TOKEN:-}" ]] || { echo 'Set GITEE_TOKEN in your local terminal (never in chat or repository files).' >&2; exit 2; }
 work="$(mktemp -d)"

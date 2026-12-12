@@ -14,11 +14,11 @@ TEMP_DIR=""
 PACKAGE_PATH=""
 BASE_DOWNLOAD_PID=""
 MICROVM_ASSETS="${TUNLET_MICROVM_ASSETS:-}"
-MICROVM_BASE_URL="https://github.com/PiktCai/tunlet-mac/releases/download/microvm-base-v2"
-MICROVM_GITEE_URL="https://gitee.com/pikt/tunlet-mac/releases/download/microvm-base-v2"
+MICROVM_BASE_URL="https://github.com/PiktCai/tunlet-mac/releases/download/microvm-base-v3"
+MICROVM_GITEE_URL="https://gitee.com/pikt/tunlet-mac/releases/download/microvm-base-v3"
 # Pin the original GitHub release's manifest SHA-256, independently of either mirror.
-MICROVM_MANIFEST_ARM64="7f23f6d91ca4f87de30db4b071800894a88c0ab88181b16fa4b3c6ae4c119a4b"
-MICROVM_MANIFEST_AMD64="c0a72b95f830e1d2ee45c7123f47efc686b769b175e486100cc3bc5db35b397a"
+MICROVM_MANIFEST_ARM64="9969542ab70e7bee4a5f063ca05001a01a76a58889bd33d6f58e16bd80dec8ea"
+MICROVM_MANIFEST_AMD64="9f16b918a401a6bf6e9bf2045aae04fdd5c11a76a5afcd1fb3dae6932e58f47c"
 if [[ -n "${TUNLET_INSTALL_ROOT:-}" ]]; then
   SETUP_COMMAND="tunlet install"
 else
@@ -197,8 +197,8 @@ emit_download_plan() {
   local client="$1" kernel=0 base=0
   if [[ -z "$MICROVM_ASSETS" ]]; then
     case "$VM_ARCH" in
-      arm64) kernel=24939008; base=37391577 ;;
-      amd64) kernel=10954240; base=38020838 ;;
+      arm64) kernel=24939008; base=37643593 ;;
+      amd64) kernel=10954240; base=37959098 ;;
     esac
   fi
   tunlet_setup_event "plan:$client:$kernel:$base"

@@ -97,7 +97,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create microvm-base-v2 dist/* \
+          gh release create microvm-base-v3 dist/* \
             --target "${GITHUB_SHA}" --latest=false \
-            --title 'MicroVM base v2' \
+            --title '运行底座 v3（安装器自动下载）' \
             --notes 'Open-source Linux kernel and runtime base. No aTrust files are included. Kernel source: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.121.tar.xz. Package versions and license notices are included in the base archive.'
