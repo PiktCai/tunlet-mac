@@ -42,11 +42,11 @@ mod runtime {
                 }
             } else if first.starts_with("POST /disconnect ") {
                 socks = None;
-                r#"{"status":"disconnected","connected":false}"#
+                r#"{"status":"disconnected","sdkCode":0,"connected":false}"#
             } else if socks.is_some() {
                 r#"{"status":"connected","connected":true}"#
             } else {
-                r#"{"status":"disconnected","connected":false}"#
+                r#"{"status":"disconnected","sdkCode":0,"connected":false}"#
             };
             send_response(&mut stream, 200, response);
         }

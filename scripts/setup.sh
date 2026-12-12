@@ -5,20 +5,14 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 STATE_DIR="${TUNLET_STATE_DIR:-${ROOT_DIR}/.local}"
 source "${ROOT_DIR}/scripts/lib/ui.sh"
 source "${ROOT_DIR}/scripts/lib/setup-progress.sh"
-IMAGE_NAME="tunlet-runtime:local-arm64"
-BUILD_BASE_IMAGE="rust:1-bookworm"
 ATRUST_VERSION="2.5.16.20"
 ATRUST_URL="https://atrustcdn.sangfor.com/standard/linux/${ATRUST_VERSION}/uos/arm64/aTrustInstaller_arm64.deb"
 ATRUST_SHA256="c8c0c0add77c21abb72ae912b1ac01c2cad6cf0fc439a4b64545100153b0cf31"
 TEMP_ROOT="${TMPDIR:-/tmp}"
 TEMP_ROOT="${TEMP_ROOT%/}"
 TEMP_DIR=""
-STARTED_SYSTEM=0
-BUILD_STARTED=0
-BUILD_BASE_IMAGE_PRESENT=0
 PACKAGE_PATH=""
 BASE_DOWNLOAD_PID=""
-TUNLET_RUNTIME="${TUNLET_RUNTIME:-microvm}"
 MICROVM_ASSETS="${TUNLET_MICROVM_ASSETS:-}"
 MICROVM_BASE_URL="https://github.com/PiktCai/tunlet-mac/releases/download/microvm-base-v2"
 MICROVM_GITEE_URL="https://gitee.com/pikt/tunlet-mac/releases/download/microvm-base-v2"
@@ -55,17 +49,6 @@ cleanup() {
     wait "$BASE_DOWNLOAD_PID" 2>/dev/null || true
     BASE_DOWNLOAD_PID=""
   fi
-  if [[ "${BUILD_STARTED}" == 1 ]]; then
-    container builder stop >/dev/null 2>&1 || true
-    container builder delete >/dev/null 2>&1 || true
-    if [[ "${BUILD_BASE_IMAGE_PRESENT}" == 0 ]]; then
-      container image delete --force "${BUILD_BASE_IMAGE}" >/dev/null 2>&1 || true
-    fi
-  fi
-  if [[ "${STARTED_SYSTEM}" == 1 ]] &&
-     [[ "$(container list --format json 2>/dev/null || true)" == "[]" ]]; then
-    container system stop >/dev/null 2>&1 || true
-  fi
   if [[ -n "${TEMP_DIR}" && "${TEMP_DIR}" == "${TEMP_ROOT}/tunlet-setup."* ]]; then
     rm -rf "${TEMP_DIR}"
   fi
@@ -82,20 +65,12 @@ macos_major="$(sw_vers -productVersion | cut -d. -f1)"
 [[ "${macos_major}" =~ ^[0-9]+$ && "${macos_major}" -ge 13 ]] || \
   fail "$(tunlet_text '需要 macOS 13 或更高版本。' 'macOS 13 or later is required.')"
 
-required_commands="curl shasum"
-if [[ "${TUNLET_RUNTIME}" == microvm ]]; then
-  required_commands="${required_commands} mksquashfs zstd"
-  [[ -n "${TUNLET_BUNDLED_BIN:-}" ]] || required_commands="${required_commands} swiftc"
-else
-  required_commands="${required_commands} container"
-fi
+required_commands="curl shasum mksquashfs zstd"
+[[ -n "${TUNLET_BUNDLED_BIN:-}" ]] || required_commands="${required_commands} swiftc"
 for command_name in ${required_commands}; do
   command -v "${command_name}" >/dev/null 2>&1 || {
     if [[ "${command_name}" == mksquashfs || "${command_name}" == zstd ]]; then
       fail "$(tunlet_text '缺少打包工具，请先运行：brew install squashfs zstd' 'Missing packaging tools. Run: brew install squashfs zstd')"
-    fi
-    if [[ "${command_name}" == "container" ]]; then
-      fail "$(tunlet_text '缺少 Apple Container，请从 https://github.com/apple/container/releases/latest 安装。' 'Apple Container is missing. Install it from https://github.com/apple/container/releases/latest')"
     fi
     fail "$(tunlet_text "缺少命令：${command_name}" "Missing command: ${command_name}")"
   }
@@ -179,7 +154,7 @@ prepare_package() {
 
 [[ "$#" -le 1 ]] || fail "$(tunlet_text "用法：${SETUP_COMMAND} [ARM64 安装包路径]" "Usage: ${SETUP_COMMAND} [ARM64 package path]")"
 
-if [[ "${TUNLET_RUNTIME}" == microvm && -s "${STATE_DIR}/microvm/rootfs.sqsh" && \
+if [[ -s "${STATE_DIR}/microvm/rootfs.sqsh" && \
       -s "${STATE_DIR}/microvm/vmlinux" ]]; then
   read -r -p "$(tunlet_ui_prompt 'MicroVM 运行文件已存在，是否重新构建？[y/N] ' 'MicroVM runtime exists. Rebuild it? [y/N] ')" rebuild
   case "${rebuild:-n}" in
@@ -194,24 +169,6 @@ fi
 
 if [[ "${VM_ARCH}" == amd64 && "$#" == 0 ]]; then
   fail "$(tunlet_text 'Intel Mac 请提供机构的 Linux AMD64 安装包路径。' 'On Intel Macs, supply your institution’s Linux AMD64 package path.')"
-fi
-
-if [[ "${TUNLET_RUNTIME}" != microvm ]] && ! container system status >/dev/null 2>&1; then
-  container system start
-  STARTED_SYSTEM=1
-fi
-
-if [[ "${TUNLET_RUNTIME}" != microvm ]] && container image list | awk \
-  '$1 == "tunlet-runtime" && $2 == "local-arm64" { found = 1 } END { exit !found }'; then
-  read -r -p "$(tunlet_ui_prompt 'Tunlet 镜像已存在，是否重新构建？[y/N] ' 'A Tunlet image already exists. Rebuild it? [y/N] ')" rebuild
-  case "${rebuild:-n}" in
-    y|Y|yes|YES) ;;
-    *)
-      tunlet_ui_ok "已保留现有镜像。" "Kept the existing image."
-      print_completion
-      exit 0
-      ;;
-  esac
 fi
 
 download_base_assets() {
@@ -231,14 +188,14 @@ prepare_base_directory() {
 }
 start_gui_base_download() {
   [[ "${TUNLET_GUI_EVENTS:-0}" == 1 && -n "${TUNLET_SETUP_CANCEL_FILE:-}" &&
-     "$TUNLET_RUNTIME" == microvm && -z "$MICROVM_ASSETS" ]] || return 0
+     -z "$MICROVM_ASSETS" ]] || return 0
   prepare_base_directory
   download_base_assets &
   BASE_DOWNLOAD_PID=$!
 }
 emit_download_plan() {
   local client="$1" kernel=0 base=0
-  if [[ "$TUNLET_RUNTIME" == microvm && -z "$MICROVM_ASSETS" ]]; then
+  if [[ -z "$MICROVM_ASSETS" ]]; then
     case "$VM_ARCH" in
       arm64) kernel=24939008; base=37391577 ;;
       amd64) kernel=10954240; base=38020838 ;;
@@ -280,28 +237,14 @@ tunlet_check_setup_cancel
 prepare_package "${package_source}"
 tunlet_check_setup_cancel
 
-if [[ "${TUNLET_RUNTIME}" == microvm ]]; then
-  if [[ -n "$BASE_DOWNLOAD_PID" ]]; then
-    wait "$BASE_DOWNLOAD_PID"
-    BASE_DOWNLOAD_PID=""
-  elif [[ -z "$MICROVM_ASSETS" ]]; then
-    prepare_base_directory
-    download_base_assets
-  fi
-  tunlet_check_setup_cancel
-  tunlet_setup_event "stage:assembling"
-  bash "${ROOT_DIR}/scripts/setup-microvm.sh" "${MICROVM_ASSETS}" "${PACKAGE_PATH}"
-  print_completion
-  exit 0
+if [[ -n "$BASE_DOWNLOAD_PID" ]]; then
+  wait "$BASE_DOWNLOAD_PID"
+  BASE_DOWNLOAD_PID=""
+elif [[ -z "$MICROVM_ASSETS" ]]; then
+  prepare_base_directory
+  download_base_assets
 fi
-
-if container image list | awk \
-  '$1 == "rust" && $2 == "1-bookworm" { found = 1 } END { exit !found }'; then
-  BUILD_BASE_IMAGE_PRESENT=1
-fi
-
-BUILD_STARTED=1
-"${ROOT_DIR}/scripts/build-image.sh" "${PACKAGE_PATH}"
-"${ROOT_DIR}/scripts/test-runtime.sh"
-
+tunlet_check_setup_cancel
+tunlet_setup_event "stage:assembling"
+bash "${ROOT_DIR}/scripts/setup-microvm.sh" "${MICROVM_ASSETS}" "${PACKAGE_PATH}"
 print_completion

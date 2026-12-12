@@ -3,6 +3,10 @@ name: Build MicroVM Base
 on:
   workflow_dispatch:
     inputs:
+      reuse_v2_kernel:
+        description: Use the verified Linux 6.12.121 kernel from v2 for userspace-only updates
+        type: boolean
+        default: false
       publish:
         description: Publish the verified open-source base assets
         type: boolean
@@ -40,7 +44,26 @@ jobs:
           rustc --edition=2021 --test scripts/vsock-bridge.rs -o /tmp/bridge-tests
           /tmp/bridge-tests
           bash scripts/build-microvm-base.sh dist
+      - name: Reuse the verified v2 kernel and configuration
+        if: inputs.reuse_v2_kernel
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          cd dist
+          case "$ARCH" in
+            arm64) digest=7f23f6d91ca4f87de30db4b071800894a88c0ab88181b16fa4b3c6ae4c119a4b ;;
+            amd64) digest=c0a72b95f830e1d2ee45c7123f47efc686b769b175e486100cc3bc5db35b397a ;;
+            *) exit 1 ;;
+          esac
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/microvm-base-v2"
+          curl -fsSL --retry 3 "$base/SHA256SUMS-$ARCH.txt" -o /tmp/kernel-manifest
+          echo "$digest  /tmp/kernel-manifest" | sha256sum -c -
+          for name in "vmlinux-$ARCH" "kernel-config-$ARCH"; do
+            curl -fsSL --retry 3 "$base/$name" -o "$name"
+            awk -v file="$name" '$2 == file' /tmp/kernel-manifest | sha256sum -c -
+          done
       - name: Build Linux kernel
+        if: ${{ !inputs.reuse_v2_kernel }}
         run: |
           curl -fL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.121.tar.xz -o /tmp/linux.tar.xz
           curl -fL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc -o /tmp/kernel-checksums

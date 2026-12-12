@@ -15,10 +15,10 @@ struct RenderGUI {
 
         let ready = ConnectionModel(previewRuntime: true)
 
-        let connected = ConnectionModel(previewRuntime: true)
+        let connected = ConnectionModel(previewRuntime: true, connectedFor: 4500)
         connected.running = true
         connected.connected = true
-        connected.proxyOwned = true
+        connected.proxyState = .active
         connected.message = "本地 SOCKS5 代理可用"
 
         let initial = ConnectionModel(previewRuntime: false)
@@ -48,6 +48,7 @@ struct RenderGUI {
         authSave.phase = .save
         authSave.message = "选择密码保存方式"
 
+        try render(NetworkDiagnostics(model: connected), to: dir.appendingPathComponent("diagnostics.png"), scheme: .light)
         try render(ConnectionPanel(model: ready), to: dir.appendingPathComponent("menu.png"), scheme: .light)
         try render(OnboardingCompletionView(model: connected), to: dir.appendingPathComponent("onboarding-done.png"), scheme: .light)
         try render(ConnectionPanel(model: connected), to: dir.appendingPathComponent("menu-connected.png"), scheme: .light)

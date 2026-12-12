@@ -104,8 +104,6 @@ tunlet reclaim
 
 下次使用前运行 `tunlet install` 恢复运行文件。不使用时，`tunlet stop` 会释放虚拟机及其内存。
 
-曾从 Apple Container 版本迁移的用户，若图形版提示存在旧版运行环境，请先使用命令行版卸载，以免遗留旧容器和镜像。
-
 完整删除本项目时，可以运行 `tunlet uninstall`。该命令会删除已安装命令、程序、运行数据和钥匙串密码。
 
 ### 虚拟机无法启动
@@ -116,7 +114,7 @@ tunlet reclaim
 tail -n 80 "$HOME/Library/Application Support/Tunlet/state/vm.log"
 ```
 
-源码模式的日志位于 `.local/vm.log`。端口被占用时，先停止另一个 Tunlet 会话。若内核与镜像不匹配，应重新准备运行文件，不要替换成任意容器内核。
+源码模式的日志位于 `.local/vm.log`。端口被占用时，先停止另一个 Tunlet 会话。若内核与镜像不匹配，应重新准备运行文件，不要替换成其他版本的内核。
 
 ## 已知限制
 

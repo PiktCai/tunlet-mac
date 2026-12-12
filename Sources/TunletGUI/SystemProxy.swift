@@ -52,6 +52,14 @@ enum ProxyPolicy {
         config["SOCKSProxy"] as? String == "127.0.0.1" &&
         (config["SOCKSPort"] as? NSNumber)?.intValue == 11080
     }
+    static func containsTunletSOCKS(_ config: [String: Any]) -> Bool {
+        if isTunletSOCKS(config) { return true }
+        for value in config.values {
+            if let nested = value as? [String: Any], containsTunletSOCKS(nested) { return true }
+            if let entries = value as? [[String: Any]], entries.contains(where: containsTunletSOCKS) { return true }
+        }
+        return false
+    }
     enum RestoreDecision { case unchanged, restore, relinquish, conflict }
     static func restoreDecision(current: [String: Any], previous: [String: Any], applied: [String: Any]) -> RestoreDecision {
         if equals(current, previous) { return .unchanged }
@@ -78,7 +86,22 @@ final class ProxyLeaseJournal {
         guard let data = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(ProxyLease.self, from: data)
     }
+    var validRecord: ProxyLease? {
+        guard let record = lease, !record.serviceID.isEmpty,
+              let previous = try? ProxyPolicy.decode(record.previous),
+              let applied = try? ProxyPolicy.decode(record.applied),
+              let expected = try? ProxyPolicy.proposed(previous),
+              ProxyPolicy.equals(applied, expected) else { return nil }
+        return record
+    }
     var pending: Bool { FileManager.default.fileExists(atPath: file.path) }
+    func discardInvalidRecord(hasTunletProxy: Bool) throws {
+        guard pending, !hasTunletProxy,
+              try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
+              FileManager.default.isReadableFile(atPath: file.path),
+              validRecord == nil else { throw ProxyError.changed }
+        try FileManager.default.removeItem(at: file)
+    }
     func begin(serviceID: String, previous: [String: Any], apply: ([String: Any]) throws -> Void) throws {
         guard !pending else { throw ProxyError.changed }
         let next = try ProxyPolicy.proposed(previous)
@@ -89,7 +112,7 @@ final class ProxyLeaseJournal {
         try apply(next)
     }
     func restore(serviceID: String, current: [String: Any], apply: ([String: Any]) throws -> Void) throws {
-        guard pending, let record = lease, serviceID == record.serviceID else { throw ProxyError.changed }
+        guard pending, let record = validRecord, serviceID == record.serviceID else { throw ProxyError.changed }
         let previous = try ProxyPolicy.decode(record.previous), applied = try ProxyPolicy.decode(record.applied)
         switch ProxyPolicy.restoreDecision(current: current, previous: previous, applied: applied) {
         case .unchanged, .relinquish: break
@@ -102,6 +125,22 @@ final class ProxyLeaseJournal {
             try? FileManager.default.removeItem(at: directory)
         }
     }
+}
+
+enum ProxyState: Equatable {
+    case none, active, otherService, replaced, conflict, invalid, unavailable
+    var label: String {
+        switch self {
+        case .none: return "未接管"
+        case .active: return "Tunlet 正在管理当前网络"
+        case .otherService: return "代理仍在原网络，请先恢复，再按需启用当前网络。"
+        case .replaced: return "代理已改变，恢复时将保留现有设置。"
+        case .conflict: return "代理设置有冲突，请检查系统设置。"
+        case .invalid: return "恢复记录损坏，请在网络诊断中处理。"
+        case .unavailable: return "暂时无法核对原网络服务。"
+        }
+    }
+    var warning: String? { self == .none || self == .active ? nil : label }
 }
 
 final class SystemProxy {
@@ -143,10 +182,43 @@ final class SystemProxy {
               SCPreferencesCommitChanges(prefs),
               SCPreferencesApplyChanges(prefs) else { throw ProxyError.failed }
     }
+    func inspect() -> ProxyState {
+        guard pending else { return .none }
+        guard let record = journal.validRecord else { return .invalid }
+        guard let prefs = SCPreferencesCreate(nil, "Tunlet" as CFString, nil),
+              let proxy = try? protocolFor(prefs, record.serviceID),
+              let applied = try? ProxyPolicy.decode(record.applied) else { return .unavailable }
+        let current = config(proxy)
+        guard ProxyPolicy.equals(current, applied) else {
+            return ProxyPolicy.isTunletSOCKS(current) ? .conflict : .replaced
+        }
+        guard let primary = try? primaryService() else { return .unavailable }
+        return primary == record.serviceID ? .active : .otherService
+    }
+
+    // A corrupt journal cannot tell us which service to restore. Forget it
+    // only on explicit request after checking every configured service.
+    func discardInvalidRecord() throws {
+        try authorized { prefs in
+            guard let services = SCNetworkServiceCopyAll(prefs) as? [SCNetworkService],
+                  !services.isEmpty else { throw ProxyError.unavailable }
+            for service in services {
+                guard let protocols = SCNetworkServiceCopyProtocols(service) as? [SCNetworkProtocol] else {
+                    throw ProxyError.unavailable
+                }
+                for proto in protocols where SCNetworkProtocolGetProtocolType(proto) as String? == kSCNetworkProtocolTypeProxies as String {
+                    guard !ProxyPolicy.containsTunletSOCKS(config(proto)) else { throw ProxyError.conflict }
+                }
+            }
+            guard let live = SCDynamicStoreCopyProxies(nil) as? [String: Any] else { throw ProxyError.unavailable }
+            try journal.discardInvalidRecord(hasTunletProxy: ProxyPolicy.containsTunletSOCKS(live))
+        }
+    }
+
     func enable() throws {
         guard !pending else { throw ProxyError.changed }
-        let id = try primaryService()
         try authorized { prefs in
+            let id = try primaryService()
             let proxy = try protocolFor(prefs, id)
             guard SCNetworkProtocolGetEnabled(proxy) else { throw ProxyError.unavailable }
             let previous = config(proxy)
@@ -162,7 +234,7 @@ final class SystemProxy {
     }
     func restore() throws {
         guard pending else { return }
-        guard let record = journal.lease else { throw ProxyError.changed }
+        guard let record = journal.validRecord else { throw ProxyError.changed }
         try authorized { prefs in
             let proxy = try protocolFor(prefs, record.serviceID)
             try journal.restore(serviceID: record.serviceID, current: config(proxy)) {

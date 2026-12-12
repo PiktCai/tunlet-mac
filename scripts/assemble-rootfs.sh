@@ -6,9 +6,8 @@ usage() {
 Usage:
   assemble-rootfs.sh --base <tunlet-base.tar.*> --atrust-deb <aTrustInstaller.deb> --output <rootfs.sqsh> --accept-upstream-license [--sha256 <hex>]
 
-Assembles a read-only SquashFS microVM rootfs locally on macOS or Linux without
-requiring Docker or Apple Container. Only extracts Sangfor aTrust locally; never
-redistributes upstream binaries.
+Assembles a read-only SquashFS microVM rootfs locally on macOS or Linux.
+Sangfor aTrust binaries remain local and are never redistributed.
 USAGE
 }
 

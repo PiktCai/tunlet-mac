@@ -54,11 +54,10 @@ if [ ! -c /dev/net/tun ]; then
   mknod -m 0666 /dev/net/tun c 10 200
 fi
 
-# Mount optional host secrets directory via virtiofs
+# Mount the short-lived host credentials via virtiofs
 mkdir -p /run/tunlet-secrets
 mount -t virtiofs -o ro tunlet-secrets /run/tunlet-secrets
 test -f /run/tunlet-secrets/helper.env
-export TUNLET_HELPER_ENV_FILE="/run/tunlet-secrets/helper.env"
 
 # Bring up loopback and NAT interface
 ip link set lo up

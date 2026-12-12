@@ -6,6 +6,17 @@ ASSEMBLER="${1:-${ROOT_DIR}/scripts/assemble-rootfs.sh}"
 test_dir="$(mktemp -d "${TMPDIR:-/tmp}/tunlet-rootfs-test.XXXXXX")"
 trap 'rm -rf -- "${test_dir}"' EXIT
 
+# Base assembly must never clear an existing directory.
+if [[ "$(uname -s)" == Linux ]]; then
+  mkdir "$test_dir/existing"
+  printf keep > "$test_dir/existing/marker"
+  if bash "$ROOT_DIR/scripts/init-runtime.sh" --output-root "$test_dir/existing" 2>/dev/null; then
+    echo 'Base assembly accepted an existing output directory' >&2
+    exit 1
+  fi
+  [[ "$(<"$test_dir/existing/marker")" == keep ]]
+fi
+
 # Synthetic package contents; no vendor files and no network dependencies.
 mkdir -p "${test_dir}/base" "${test_dir}/data/usr/share/sangfor/aTrust/resources/bin" \
   "${test_dir}/tools" "${test_dir}/out"

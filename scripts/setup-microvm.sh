@@ -72,6 +72,4 @@ if ! mv "$stage" "${VM_RUNTIME_DIR}"; then
   exit 1
 fi
 rm -rf -- "$previous"
-printf 'microvm\n' > "${STATE_DIR}/runtime-backend"
-chmod 600 "${STATE_DIR}/runtime-backend"
 tunlet_ui_ok "MicroVM 运行环境已准备完成。" "MicroVM runtime is ready."

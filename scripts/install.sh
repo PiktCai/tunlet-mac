@@ -30,12 +30,6 @@ macos_major="$(sw_vers -productVersion | cut -d. -f1)"
   fail "$(tunlet_text '需要 macOS 13 或更高版本。' 'macOS 13 or later is required.')"
 [[ "$#" -le 1 ]] || fail "$(tunlet_text '用法：tunlet install [ARM64 安装包路径]' 'Usage: tunlet install [ARM64 package path]')"
 
-if command -v container >/dev/null 2>&1 && container system status >/dev/null 2>&1; then
-  if [[ "$(container list --format json 2>/dev/null || true)" == *'"id":"tunlet"'* ]]; then
-    fail "$(tunlet_text '旧版 Tunlet 容器仍在运行，请先使用旧版 tunlet stop，再重新安装。' 'The legacy Tunlet container is running. Use the existing tunlet stop before upgrading.')"
-  fi
-fi
-
 package_path="${1:-}"
 if [[ -n "${package_path}" ]]; then
   [[ -f "${package_path}" ]] || fail "$(tunlet_text "找不到安装包：${package_path}" "Package not found: ${package_path}")"
@@ -84,11 +78,6 @@ done
 TUNLET_INSTALL_ROOT="${INSTALL_ROOT}" \
   TUNLET_STATE_DIR="${STATE_DIR}" \
   "${STAGED_APP}/scripts/setup.sh" ${package_path:+"${package_path}"}
-
-if [[ -d "${APP_DIR}" && ! -f "${APP_DIR}/scripts/lib/microvm.sh" ]]; then
-  printf 'tunlet-runtime:local-arm64\n' > "${STATE_DIR}/legacy-container-runtime"
-  chmod 600 "${STATE_DIR}/legacy-container-runtime"
-fi
 
 rm -rf -- "${PREVIOUS_APP}"
 if [[ -d "${APP_DIR}" ]]; then

@@ -7,7 +7,6 @@ Usage: build-supervisor.sh --output <path> [options]
 
 Options:
   --runtime-root <dir>  Link against the runtime root's glibc compatibility baseline.
-  --source <path>       Rust source path. Defaults to supervisor.rs beside this script.
 USAGE
 }
 
@@ -45,11 +44,6 @@ while [[ $# -gt 0 ]]; do
     --runtime-root)
       [[ $# -ge 2 ]] || fail "--runtime-root requires a path"
       RUNTIME_ROOT="$2"
-      shift 2
-      ;;
-    --source)
-      [[ $# -ge 2 ]] || fail "--source requires a path"
-      SOURCE="$2"
       shift 2
       ;;
     -h|--help)

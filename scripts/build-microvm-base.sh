@@ -12,7 +12,7 @@ esac
 work="$(mktemp -d /tmp/tunlet-base.XXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
 root="${work}/root"
-bash "${ROOT_DIR}/scripts/init-runtime.sh" --base-only --output-root "$root"
+bash "${ROOT_DIR}/scripts/init-runtime.sh" --output-root "$root"
 mkdir -p "$root/opt/tunlet" "$root/usr/local/lib" "$root/dev/pts" \
   "$root/usr/share/sangfor/.aTrust"
 cc --shared -fPIC -O2 -o "$root/usr/local/lib/fake-getlogin.so" "${ROOT_DIR}/scripts/fake-getlogin.c"

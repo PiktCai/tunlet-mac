@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-[[ $# == 3 ]] || { echo 'Usage: test-microvm-smoke.sh <assets-dir> <Linux-test-guest> <signed-macOS-runner>' >&2; exit 2; }
+[[ $# == 3 || $# == 4 ]] || { echo 'Usage: test-microvm-smoke.sh <assets-dir> <Linux-test-guest> <signed-macOS-runner> [Linux-test-bridge]' >&2; exit 2; }
 assets="$(cd "$1" && pwd)"
 guest="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 runner="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
@@ -34,6 +34,9 @@ mkdir -p "$test_root/root" "$state/bin" "$state/microvm"
 zstd -dc "$assets/tunlet-base-${arch}.tar.zst" | tar -xf - -C "$test_root/root"
 mkdir -p "$test_root/root/usr/share/sangfor/aTrust/resources/bin"
 install -m 0755 "$guest" "$test_root/root/opt/tunlet/tunlet-supervisor"
+if [[ $# == 4 ]]; then
+  install -m 0755 "$4" "$test_root/root/opt/tunlet/vsock-bridge"
+fi
 cp "$runner" "$state/bin/tunlet-vm"
 cp "$assets/vmlinux-${arch}" "$state/microvm/vmlinux"
 mksquashfs "$test_root/root" "$state/microvm/rootfs.sqsh" \
@@ -52,12 +55,12 @@ printf 'vpn.example.test\nsmoke-user\ntest-only-password\n123456\n' | \
   TUNLET_STATE_DIR="$state" "$ROOT_DIR/tunlet" start
 status="$(TUNLET_STATE_DIR="$state" "$ROOT_DIR/tunlet" --lang en status)"
 [[ "$status" == *'aTrust tunnel: connected'* ]]
-http="$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' http://127.0.0.1:54680/status)"
+python3 "$ROOT_DIR/scripts/fixtures/vsock-concurrency.py"
+http="$(curl -q --noproxy '*' --silent --max-time 5 --output /dev/null --write-out '%{http_code}' http://127.0.0.1:54680/status)"
 [[ "$http" == 401 ]]
-http="$(curl --fail --silent --show-error --head --max-time 20 \
+http="$(curl -q --noproxy '' --fail --silent --show-error --head --max-time 20 \
   --proxy socks5h://127.0.0.1:11080 https://www.kernel.org/ --output /dev/null --write-out '%{http_code}')"
 [[ "$http" == 200 ]]
-python3 "$ROOT_DIR/scripts/fixtures/vsock-concurrency.py"
 TUNLET_STATE_DIR="$state" "$ROOT_DIR/tunlet" stop
 [[ ! -e "$state/vm.pid" && ! -e "$state/helper-token" ]]
 if launchctl list "io.github.piktcai.tunlet.vm.$(printf '%s' "$state" | shasum -a 256 | cut -c 1-16)" >/dev/null 2>&1; then

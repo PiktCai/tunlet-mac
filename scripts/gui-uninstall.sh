@@ -15,15 +15,7 @@ tunlet_state_lock "$0" "$@"
 [[ ! -e "$PROXY_ROOT/gui-proxy-lease.json" ]] || {
   echo 'Restore the system proxy before removing runtime data.' >&2; exit 1
 }
-# The legacy migration marker is the CLI's record of a retained Apple
-# Container runtime. The GUI must not erase that record or manage its resources.
-for candidate in "$STATE_DIR" "$INSTALL_ROOT"/.gui-previous.*; do
-  if [[ -f "$candidate/legacy-container-runtime" ]]; then
-    echo 'Legacy Tunlet container runtime remains; use the CLI uninstall first.' >&2
-    exit 1
-  fi
-done
-TUNLET_RUNTIME=microvm bash "$ROOT/scripts/stop.sh"
+bash "$ROOT/scripts/stop.sh"
 # The bundled helper removes only Tunlet's own Keychain service entries.
 "$ROOT/bundled-bin/tunlet-credentials" delete-all
 rm -rf -- "$STATE_DIR"

@@ -5,22 +5,14 @@ VM_RUNTIME_DIR="${STATE_DIR}/microvm"
 VM_PID_FILE="${STATE_DIR}/vm.pid"
 VM_LOG_FILE="${STATE_DIR}/vm.log"
 VM_JOB_LABEL="io.github.piktcai.tunlet.vm.$(printf '%s' "${STATE_DIR}" | shasum -a 256 | cut -c 1-16)"
-TUNLET_RUNTIME="${TUNLET_RUNTIME:-microvm}"
-if [[ -f "${STATE_DIR}/runtime-backend" ]] && \
-   [[ "$(<"${STATE_DIR}/runtime-backend")" == microvm ]]; then
-  TUNLET_RUNTIME=microvm
-fi
-if [[ -d "${VM_RUNTIME_DIR}" ]]; then
-  TUNLET_RUNTIME=microvm
-fi
 
 tunlet_vm_running() {
   [[ -f "${VM_PID_FILE}" ]] || return 1
   local pid command
-  IFS= read -r pid <"${VM_PID_FILE}"
+  IFS= read -r pid <"${VM_PID_FILE}" || return 2
   [[ "${pid}" =~ ^[0-9]+$ ]] || return 1
   kill -0 "${pid}" 2>/dev/null || return 1
-  command="$(ps -p "${pid}" -o command= 2>/dev/null)" || return 1
+  command="$(ps -ww -p "${pid}" -o command= 2>/dev/null)" || return 2
   [[ "${command}" == "${STATE_DIR}/bin/tunlet-vm run --kernel ${VM_RUNTIME_DIR}/vmlinux "* ]]
 }
 
@@ -77,10 +69,6 @@ tunlet_vm_stop() {
   rm -f -- "${VM_PID_FILE}"
 }
 
-tunlet_runtime_logs() {
-  if [[ "${TUNLET_RUNTIME:-container}" == microvm ]]; then
-    tail -n "${1:-60}" "${VM_LOG_FILE}" 2>/dev/null || true
-  else
-    container logs -n "${1:-60}" tunlet 2>/dev/null || true
-  fi
+tunlet_vm_logs() {
+  tail -n "${1:-60}" "${VM_LOG_FILE}" 2>/dev/null || true
 }

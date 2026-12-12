@@ -16,7 +16,7 @@
 
 <p align="center">Apple Silicon · macOS 27.2+ · MIT License</p>
 
-Tunlet 让你直接从 Mac 菜单栏连接 aTrust，访问机构授权的内部资源。无需安装厂商 macOS 客户端，也无需 Docker、Apple Container 或额外的代理软件。
+Tunlet 让你直接从 Mac 菜单栏连接 aTrust，访问机构授权的内部资源。无需安装厂商 macOS 客户端，也无需额外的代理软件。
 
 ## 界面预览
 

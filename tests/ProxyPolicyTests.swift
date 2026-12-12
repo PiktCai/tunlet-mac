@@ -6,6 +6,8 @@ struct ProxyPolicyTests {
         let previous: [String: Any] = ["ExceptionsList": ["localhost", "*.local"], "SOCKSEnable": 0]
         let applied = try ProxyPolicy.proposed(previous)
         precondition(ProxyPolicy.hasProxy(applied))
+        precondition(ProxyPolicy.containsTunletSOCKS(["__SCOPED__": ["en0": applied]]))
+        precondition(!ProxyPolicy.containsTunletSOCKS(["__SCOPED__": ["en0": previous]]))
         precondition(applied["SOCKSProxy"] as? String == "127.0.0.1")
         precondition(applied["SOCKSPort"] as? Int == 11080)
         precondition(applied["ExceptionsList"] as? [String] == ["localhost", "*.local"])
@@ -61,6 +63,27 @@ struct ProxyPolicyTests {
         try reopened.begin(serviceID: "fixture", previous: existing) { current = $0 }
         try reopened.restore(serviceID: "fixture", current: current) { current = $0 }
         precondition(!reopened.pending && ProxyPolicy.equals(current, existing))
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        let file = temp.appendingPathComponent("gui-proxy-lease.json")
+        try Data("invalid".utf8).write(to: file)
+        precondition(reopened.pending && reopened.validRecord == nil)
+        do {
+            try reopened.discardInvalidRecord(hasTunletProxy: true)
+            preconditionFailure("Cannot forget an active proxy")
+        } catch ProxyError.changed {}
+        precondition(reopened.pending)
+        try reopened.discardInvalidRecord(hasTunletProxy: false)
+        precondition(!reopened.pending)
+        try reopened.begin(serviceID: "wifi", previous: previous) { current = $0 }
+        do {
+            try reopened.discardInvalidRecord(hasTunletProxy: false)
+            preconditionFailure("Cannot discard a valid record")
+        } catch ProxyError.changed {}
+        do {
+            try reopened.restore(serviceID: "ethernet", current: current) { _ in preconditionFailure("Wrong service") }
+            preconditionFailure("Must not restore onto another service")
+        } catch ProxyError.changed {}
+        precondition(reopened.pending)
         print("Proxy policy and durable ownership tests passed without changing any system settings.")
     }
 }

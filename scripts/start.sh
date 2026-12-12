@@ -19,20 +19,13 @@ TOKEN_FILE="${STATE_DIR}/helper-token"
 SERVER_FILE="${STATE_DIR}/server"
 USERNAME_FILE="${STATE_DIR}/username"
 CREDENTIAL_HELPER="${STATE_DIR}/bin/tunlet-credentials"
-CONTAINER_NAME="tunlet"
-IMAGE_NAME="tunlet-runtime:local-arm64"
-HOST_HELPER_URL="http://127.0.0.1:54680"
+source "${ROOT_DIR}/scripts/lib/helper.sh"
 HOST_SOCKS="127.0.0.1:11080"
 source "${ROOT_DIR}/scripts/lib/microvm.sh"
 source "${ROOT_DIR}/scripts/lib/state-lock.sh"
 tunlet_state_lock "$0" "$@"
-if [[ -f "${VM_RUNTIME_DIR}/rootfs.sqsh" ]]; then
-  TUNLET_RUNTIME=microvm
-fi
 
-required_commands="curl openssl"
-[[ "${TUNLET_RUNTIME:-container}" == microvm ]] || required_commands="${required_commands} container"
-for command_name in ${required_commands}; do
+for command_name in curl openssl; do
   command -v "${command_name}" >/dev/null 2>&1 || {
     tunlet_ui_error "缺少命令：${command_name}" "Missing command: ${command_name}"
     exit 1
@@ -43,22 +36,7 @@ tunlet_ui_title "连接" "Connect"
 mkdir -p "${STATE_DIR}"
 chmod 700 "${STATE_DIR}"
 
-already_running=0
-if [[ "${TUNLET_RUNTIME:-container}" == microvm ]]; then
-  tunlet_vm_running && already_running=1
-  if command -v container >/dev/null 2>&1 && container system status >/dev/null 2>&1 && \
-      [[ "$(container list --format json 2>/dev/null || true)" == *'"id":"tunlet"'* ]]; then
-    tunlet_ui_error "旧版 Tunlet 容器仍在运行，请先使用旧版 tunlet stop。" \
-      "The legacy Tunlet container is running. Stop it with the existing version first."
-    exit 1
-  fi
-else
-  container system status >/dev/null 2>&1 || container system start
-  if container list --all --format json | grep -q '"id":"tunlet"'; then
-    already_running=1
-  fi
-fi
-if [[ "${already_running}" == 1 ]]; then
+if tunlet_vm_running; then
   tunlet_ui_warn "Tunlet 已在运行。请先停止当前会话。" \
     "Tunlet is already running. Stop it before starting a new session."
   exit 0
@@ -118,7 +96,7 @@ fi
 
 if [[ "${password_source}" == "manual" ]]; then
   gui_event password
-  read -r -s -p "$(tunlet_ui_prompt '密码（输入不会显示）：' 'Password (input hidden): ')" password
+  IFS= read -r -s -p "$(tunlet_ui_prompt '密码（输入不会显示）：' 'Password (input hidden): ')" password
   echo
 fi
 
@@ -134,39 +112,28 @@ cleanup_secret() {
   rm -f "${secret_dir}/helper.env"
   rmdir "${secret_dir}" 2>/dev/null || true
 }
-trap cleanup_secret EXIT INT TERM
+trap cleanup_secret EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 umask 077
 {
   printf 'ATRUST_SERVER=%s\n' "${server}"
   printf 'ATRUST_USERNAME=%s\n' "${username}"
-  printf 'ATRUST_PASSWORD=%s\n' "${password}"
+  # The guest strips exactly one surrounding quote pair. Preserve literal
+  # whitespace and quotes, including with the previously released base.
+  printf 'ATRUST_PASSWORD="%s"\n' "${password}"
   printf 'TUNLET_HELPER_TOKEN=%s\n' "${helper_token}"
 } >"${secret_dir}/helper.env"
 
 gui_event starting
 tunlet_ui_step "正在启动 Tunlet…" "Starting Tunlet..."
-if [[ "${TUNLET_RUNTIME:-container}" == microvm ]]; then
-  tunlet_vm_start "${secret_dir}"
-else
-container run --detach --rm \
-  --name "${CONTAINER_NAME}" \
-  --cap-add NET_ADMIN \
-  --cpus 2 \
-  --memory 2G \
-  --mount "type=bind,source=${secret_dir},target=/run/tunlet-secrets,readonly" \
-  --env TUNLET_HELPER_ENV_FILE=/run/tunlet-secrets/helper.env \
-  --env TUNLET_HELPER_BIND=0.0.0.0 \
-  --publish "127.0.0.1:54680:54680" \
-  --publish "127.0.0.1:11080:1080" \
-  "${IMAGE_NAME}" >/dev/null
-fi
+tunlet_vm_start "${secret_dir}"
 
 ready=0
-for _ in $(seq 1 30); do
-  if curl --fail --silent \
-    --header "Authorization: Bearer ${helper_token}" \
-    "${HOST_HELPER_URL}/status" >/dev/null 2>&1; then
+deadline=$((SECONDS + 30))
+while (( SECONDS < deadline )); do
+  if tunlet_helper status 2 "$helper_token" >/dev/null 2>&1; then
     ready=1
     break
   fi
@@ -176,12 +143,8 @@ done
 if [[ "${ready}" != 1 ]]; then
   tunlet_ui_error "Tunlet 未能及时就绪。" "Tunlet did not become ready in time."
   tunlet_ui_note "最近的日志：" "Recent logs:"
-  tunlet_runtime_logs 80
-  if [[ "${TUNLET_RUNTIME:-container}" == microvm ]]; then
-    tunlet_vm_stop
-  else
-    container stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
-  fi
+  tunlet_vm_logs 80
+  tunlet_vm_stop
   exit 1
 fi
 
@@ -193,10 +156,15 @@ chmod 600 "${TOKEN_FILE}"
 
 gui_event authenticating
 tunlet_ui_step "正在登录 aTrust…" "Signing in to aTrust..."
-response="$(curl --fail --silent --show-error \
-  --request POST \
-  --header "Authorization: Bearer ${helper_token}" \
-  "${HOST_HELPER_URL}/connect")"
+authenticate() {
+  if ! response="$(tunlet_helper "$1" 90 "$helper_token" "${2:-}")"; then
+    gui_event failed
+    tunlet_ui_error "认证请求失败或超时，请检查状态或停止会话后重试。" \
+      "Authentication request failed or timed out. Check status or stop the session and retry."
+    exit 1
+  fi
+}
+authenticate connect
 
 if [[ "${response}" == *'"pendingSms":true'* ]]; then
   tunlet_ui_ok "短信验证码已发送。" "SMS verification code sent."
@@ -207,12 +175,8 @@ if [[ "${response}" == *'"pendingSms":true'* ]]; then
       "The SMS code must contain 4 to 8 digits."
     exit 1
   fi
-  response="$(curl --fail --silent --show-error \
-    --request POST \
-    --header "Authorization: Bearer ${helper_token}" \
-    --header 'Content-Type: application/json' \
-    --data "{\"smsCode\":\"${sms_code}\"}" \
-    "${HOST_HELPER_URL}/submit-sms")"
+  authenticate submit-sms "$sms_code"
+  unset sms_code
 fi
 
 if [[ "${response}" == *'"connected":true'* ]]; then
@@ -274,6 +238,9 @@ else
   if [[ "${response}" == *'"error":"sdk-load-failed"'* ]]; then
     tunlet_ui_error "无法加载 aTrust SDK，请重新准备运行文件并查看日志。" \
       "Could not load the aTrust SDK. Rebuild the runtime and inspect the log."
+  elif [[ "${response}" == *'"error":"data-plane-unavailable"'* ]]; then
+    tunlet_ui_error "已通过认证，但本地代理尚不可用，请检查运行状态。" \
+      "Authenticated, but the local proxy is not ready. Check the runtime status."
   elif [[ "${response}" == *'"error":"core-start-failed"'* ]]; then
     tunlet_ui_error "aTrust Core 未能启动，请查看运行日志。" \
       "aTrust Core could not start. Inspect the runtime log."
@@ -292,6 +259,6 @@ else
       "If the saved password changed, run: ${TUNLET_COMMAND} credentials forget"
   fi
   tunlet_ui_note "最近的日志：" "Recent logs:"
-  tunlet_runtime_logs 60
+  tunlet_vm_logs 60
   exit 1
 fi

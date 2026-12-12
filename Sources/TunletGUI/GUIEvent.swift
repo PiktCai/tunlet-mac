@@ -24,7 +24,7 @@ struct GUIEventParser {
 }
 
 enum TunnelStatus: String {
-    case stopped, running, connected
+    case stopped, disconnected, connected, unknown
     static func parse(_ text: String) -> TunnelStatus? {
         let statuses = text.split(whereSeparator: \.isNewline).compactMap { line -> TunnelStatus? in
             guard line.hasPrefix("TUNLET_STATUS:") else { return nil }

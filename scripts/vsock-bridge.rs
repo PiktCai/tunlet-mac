@@ -4,8 +4,13 @@
 use std::env;
 use std::fs::File;
 use std::io;
-use std::net::{Shutdown, TcpStream};
-use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::Duration;
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+#[allow(dead_code)]
+mod relay;
+use std::os::unix::io::FromRawFd;
 use std::process;
 use std::thread;
 
@@ -56,7 +61,12 @@ mod linux_vsock {
     const AF_VSOCK: i32 = 40;
     const SOCK_STREAM: i32 = 1;
     const VMADDR_CID_ANY: u32 = u32::MAX;
-    const SHUT_WR: i32 = 1;
+    struct Slot(Arc<AtomicUsize>);
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
 
     #[repr(C)]
     struct SockAddrVm {
@@ -72,7 +82,6 @@ mod linux_vsock {
         fn bind(sockfd: i32, addr: *const SockAddrVm, addrlen: u32) -> i32;
         fn listen(sockfd: i32, backlog: i32) -> i32;
         fn accept(sockfd: i32, addr: *mut SockAddrVm, addrlen: *mut u32) -> i32;
-        fn shutdown(sockfd: i32, how: i32) -> i32;
         fn close(fd: i32) -> i32;
     }
 
@@ -117,6 +126,12 @@ mod linux_vsock {
             rule.vsock_port, rule.target_addr
         );
 
+        // Independent per-port limits keep the control channel available
+        // even when all forwarding slots are occupied.
+        let active = Arc::new(AtomicUsize::new(0));
+        let limit = if rule.vsock_port == 54680 { 8 } else { 256 };
+        let target = rule.target_addr.to_socket_addrs()
+            .map_err(|err| err.to_string())?.next().ok_or("Missing bridge target")?;
         loop {
             let mut peer = SockAddrVm {
                 svm_family: 0,
@@ -133,39 +148,26 @@ mod linux_vsock {
                     continue;
                 }
                 eprintln!("vsock-bridge: accept error on {}: {}", rule.vsock_port, err);
+                thread::sleep(Duration::from_millis(100));
                 continue;
             }
 
-            let target = rule.target_addr.clone();
-            thread::spawn(move || {
-                bridge_connection(client_fd, &target);
-            });
+            // Take ownership before spawn so failures also close the fd.
+            let vsock = unsafe { File::from_raw_fd(client_fd) };
+            if active.load(Ordering::Relaxed) >= limit {
+                continue;
+            }
+            active.fetch_add(1, Ordering::Relaxed);
+            let slot = Slot(Arc::clone(&active));
+            if let Err(err) = thread::Builder::new().spawn(move || {
+                let _slot = slot;
+                if let Ok(tcp) = TcpStream::connect_timeout(&target, Duration::from_secs(3)) {
+                    let _ = relay::copy(&vsock, &tcp, Duration::from_secs(180));
+                }
+            }) {
+                eprintln!("vsock-bridge: worker unavailable: {}", err);
+            }
         }
-    }
-
-    fn bridge_connection(vsock_fd: RawFd, target_addr: &str) {
-        let mut vsock_reader = unsafe { File::from_raw_fd(vsock_fd) };
-        let Ok(mut vsock_writer) = vsock_reader.try_clone() else {
-            return;
-        };
-        let Ok(mut tcp_reader) = TcpStream::connect(target_addr) else {
-            return;
-        };
-        let Ok(mut tcp_writer) = tcp_reader.try_clone() else {
-            return;
-        };
-
-        let vsock_raw = vsock_writer.as_raw_fd();
-        let to_tcp = thread::spawn(move || {
-            let _ = io::copy(&mut vsock_reader, &mut tcp_writer);
-            let _ = tcp_writer.shutdown(Shutdown::Write);
-        });
-
-        let _ = io::copy(&mut tcp_reader, &mut vsock_writer);
-        unsafe {
-            let _ = shutdown(vsock_raw, SHUT_WR);
-        }
-        let _ = to_tcp.join();
     }
 }
 

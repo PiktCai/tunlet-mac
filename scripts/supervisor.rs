@@ -1,3 +1,4 @@
+mod relay;
 use std::env;
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
@@ -16,14 +17,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_SDK_PATH: &str = "/usr/share/sangfor/aTrust/resources/bin/libaTrustSDK.so";
-const DEFAULT_HELPER_ENV_FILE: &str = "/root/.tunlet/helper.env";
-const DEFAULT_CONNECTED_SIGNAL_FILE: &str = "/root/.tunlet/connected.request";
+const DEFAULT_HELPER_ENV_FILE: &str = "/run/tunlet-secrets/helper.env";
 const DEFAULT_CORE_AGENT_LOG: &str = "/root/.tunlet/core-agent.log";
 const DEFAULT_SDK_API_LOG: &str = "/home/sangfor/.aTrust/logs/SdkApi.log";
 const DEFAULT_XTUNNEL_LOG: &str = "/root/.aTrust/logs/xtunnel/xtunnel.log";
 const DEFAULT_VPN_ROOT: &str = "/usr/share/sangfor/aTrust";
 const DEFAULT_VPN_BIN: &str = "/usr/share/sangfor/aTrust/resources/bin";
-const DEFAULT_SOCKS_GATE_STATE_FILE: &str = "/root/.tunlet/socks-gate.state";
 const DEFAULT_STATE_DIR: &str = "/root/.tunlet";
 const DEFAULT_CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
 
@@ -98,18 +97,15 @@ extern "C" fn handle_signal(_sig: c_int) {
 struct Config {
     sdk_path: String,
     server: String,
-    helper_env_file: String,
     bind_addr: String,
     port: u16,
     token: String,
     username: String,
     password: String,
     domain: String,
-    connected_signal_file: String,
     vpn_root: String,
     vpn_bin: String,
     socks_bind: String,
-    socks_gate_state_file: String,
     socks_port: u16,
     socks_max_clients: usize,
     socks_handshake_timeout_seconds: u64,
@@ -140,8 +136,7 @@ impl Config {
         let mut cfg = Self {
             sdk_path: env_value("ATRUST_SDK_LIB", DEFAULT_SDK_PATH),
             server: env_value("ATRUST_SERVER", ""),
-            helper_env_file: env_value("TUNLET_HELPER_ENV_FILE", DEFAULT_HELPER_ENV_FILE),
-            bind_addr: env_value("TUNLET_HELPER_BIND", "0.0.0.0"),
+            bind_addr: env_value("TUNLET_HELPER_BIND", "127.0.0.1"),
             port: env_value("TUNLET_HELPER_PORT", "54680")
                 .parse()
                 .unwrap_or(54680),
@@ -149,17 +144,9 @@ impl Config {
             username: String::new(),
             password: String::new(),
             domain: env_value("ATRUST_DOMAIN", ""),
-            connected_signal_file: env_value(
-                "ATRUST_CONNECTED_SIGNAL_FILE",
-                DEFAULT_CONNECTED_SIGNAL_FILE,
-            ),
             vpn_root: env_value("VPN_ROOT", DEFAULT_VPN_ROOT),
             vpn_bin: env_value("VPN_BIN", DEFAULT_VPN_BIN),
-            socks_bind: env_value("TUNLET_SOCKS_BIND", "0.0.0.0"),
-            socks_gate_state_file: env_value(
-                "TUNLET_SOCKS_GATE_STATE_FILE",
-                DEFAULT_SOCKS_GATE_STATE_FILE,
-            ),
+            socks_bind: env_value("TUNLET_SOCKS_BIND", "127.0.0.1"),
             socks_port: env_value("TUNLET_SOCKS_PORT", "1080")
                 .parse()
                 .unwrap_or(1080),
@@ -214,6 +201,7 @@ impl Config {
                 .parse()
                 .unwrap_or(8),
         };
+        // The host removes the file after the first authenticated status check.
         cfg.load_env_file();
         if let Ok(value) = env::var("TUNLET_HELPER_TOKEN") {
             if !value.is_empty() {
@@ -234,7 +222,8 @@ impl Config {
     }
 
     fn load_env_file(&mut self) {
-        let content = match fs::read_to_string(&self.helper_env_file) {
+        let path = env_value("TUNLET_HELPER_ENV_FILE", DEFAULT_HELPER_ENV_FILE);
+        let content = match fs::read_to_string(path) {
             Ok(content) => content,
             Err(_) => return,
         };
@@ -261,13 +250,11 @@ impl Config {
             "ATRUST_USERNAME" => self.username = value,
             "ATRUST_PASSWORD" => self.password = value,
             "ATRUST_DOMAIN" => self.domain = value,
-            "ATRUST_CONNECTED_SIGNAL_FILE" => self.connected_signal_file = value,
             "VPN_ROOT" => self.vpn_root = value,
             "VPN_BIN" => self.vpn_bin = value,
             "VPN_TUN" => self.vpn_tun = value,
             "TUNLET_SOCKS_BIND" => self.socks_bind = value,
             "TUNLET_SOCKS_PORT" => self.socks_port = value.parse().unwrap_or(1080),
-            "TUNLET_SOCKS_GATE_STATE_FILE" => self.socks_gate_state_file = value,
             "TUNLET_SOCKS_MAX_CLIENTS" => self.socks_max_clients = value.parse().unwrap_or(256),
             "TUNLET_SOCKS_HANDSHAKE_TIMEOUT_SECONDS" => {
                 self.socks_handshake_timeout_seconds = value.parse().unwrap_or(10)
@@ -903,7 +890,7 @@ impl SocksServer {
         let running = Arc::new(AtomicBool::new(true));
         let accept_running = Arc::clone(&running);
         let dns_fallback = Arc::new(dns_fallback);
-        let handle = thread::spawn(move || {
+        let handle = thread::Builder::new().spawn(move || {
             socks_accept_loop(
                 listener,
                 accept_running,
@@ -912,7 +899,7 @@ impl SocksServer {
                 io_timeout_seconds,
                 dns_fallback,
             )
-        });
+        }).map_err(|err| format!("SOCKS listener thread: {}", err))?;
         Ok(Self {
             running,
             handle: Some(handle),
@@ -1029,10 +1016,6 @@ impl Supervisor {
         }
     }
 
-    fn reload_env_file(&mut self) {
-        self.cfg.load_env_file();
-    }
-
     fn data_plane_probe_enabled(&self) -> bool {
         !self.cfg.health_dns_probe_host.is_empty() || !self.cfg.health_socks_probe_host.is_empty()
     }
@@ -1071,7 +1054,6 @@ impl Supervisor {
 
     fn hard_reset_runtime(&mut self, reason: &str) {
         eprintln!("data-plane health hard reset: {}", reason);
-        self.write_socks_gate_state("closed");
         self.reset_socks_proxy();
         self.stop_xtunnel();
         self.stop_core();
@@ -1167,7 +1149,6 @@ impl Supervisor {
                 match self.check_and_record_data_plane() {
                     Ok(()) => {
                         self.health_failures = 0;
-                        self.signal_connected_hook();
                         return self.status_json(&current);
                     }
                     Err(err) => {
@@ -1189,7 +1170,6 @@ impl Supervisor {
                     }
                 }
             } else {
-                self.signal_connected_hook();
                 return self.status_json(&current);
             }
         }
@@ -1280,13 +1260,10 @@ impl Supervisor {
                 if connected.connected {
                     self.clear_pending_sms();
                     let socks = self.ensure_socks_proxy();
-                    if let Err(err) = self.refresh_socks_gate() {
-                        eprintln!(
-                            "data-plane health failed immediately after password login: {}",
-                            err
-                        );
+                    if let Err(err) = self.ensure_socks_ready() {
+                        eprintln!("data-plane health failed immediately after password login: {}", err);
+                        return failed_json("SOCKS is not ready", "data-plane-unavailable", 0);
                     }
-                    self.signal_connected_hook();
                     return format!(
                         "{{\"status\":\"connected\",\"message\":\"aTrust connected\",\"sdkCode\":{},\
                          \"connected\":true,\"pendingSms\":false,\"userStatus\":{},\"tunnelStatus\":{},\
@@ -1330,7 +1307,6 @@ impl Supervisor {
         let current = self.sdk_status();
         if current.connected {
             let _ = self.ensure_socks_proxy();
-            self.signal_connected_hook();
             return self.status_json(&current);
         }
         if !self.pending_sms() && !contains_process("aTrustAgent --plugin plugins/aTrustCore") {
@@ -1367,13 +1343,10 @@ impl Supervisor {
                 if connected.connected {
                     self.clear_pending_sms();
                     let socks = self.ensure_socks_proxy();
-                    if let Err(err) = self.refresh_socks_gate() {
-                        eprintln!(
-                            "data-plane health failed immediately after SMS login: {}",
-                            err
-                        );
+                    if let Err(err) = self.ensure_socks_ready() {
+                        eprintln!("data-plane health failed immediately after SMS login: {}", err);
+                        return failed_json("SOCKS is not ready", "data-plane-unavailable", 0);
                     }
-                    self.signal_connected_hook();
                     return format!(
                         "{{\"status\":\"connected\",\"message\":\"aTrust connected\",\"sdkCode\":{},\
                          \"connected\":true,\"pendingSms\":false,\"userStatus\":{},\"tunnelStatus\":{},\
@@ -1403,13 +1376,10 @@ impl Supervisor {
             if connected.connected {
                 self.clear_pending_sms();
                 let socks = self.ensure_socks_proxy();
-                if let Err(err) = self.refresh_socks_gate() {
-                    eprintln!(
-                        "data-plane health failed immediately after SMS login: {}",
-                        err
-                    );
+                if let Err(err) = self.ensure_socks_ready() {
+                    eprintln!("data-plane health failed immediately after SMS login: {}", err);
+                    return failed_json("SOCKS is not ready", "data-plane-unavailable", 0);
                 }
-                self.signal_connected_hook();
                 return format!(
                     "{{\"status\":\"connected\",\"message\":\"aTrust connected\",\"sdkCode\":{},\
                      \"connected\":true,\"pendingSms\":false,\"userStatus\":{},\"tunnelStatus\":{},\
@@ -1508,9 +1478,11 @@ impl Supervisor {
 
     fn status_json(&mut self, status: &Status) -> String {
         let ttl = self.pending_sms_time_remaining();
+        let mut gate_ready = false;
         if status.connected {
-            match self.refresh_socks_gate() {
+            match self.ensure_socks_ready() {
                 Ok(()) => {
+                    gate_ready = true;
                     self.health_failures = 0;
                 }
                 Err(err) => {
@@ -1518,7 +1490,7 @@ impl Supervisor {
                     eprintln!("data-plane health failed during status refresh: {}", err);
                 }
             }
-        } else if !status.connected {
+        } else {
             self.data_plane_healthy = false;
         }
         let probes_enabled = self.data_plane_probe_enabled();
@@ -1533,8 +1505,8 @@ impl Supervisor {
         } else {
             "unhealthy"
         };
-        let usable_connected = status.connected && data_plane_status != "unhealthy";
-        let lifecycle_status = if status.connected && data_plane_status == "unhealthy" {
+        let usable_connected = status.connected && gate_ready && data_plane_status != "unhealthy";
+        let lifecycle_status = if status.connected && !usable_connected {
             "degraded"
         } else if status.connected {
             "connected"
@@ -1696,7 +1668,6 @@ impl Supervisor {
 
     fn ensure_socks_proxy(&mut self) -> &'static str {
         if !env_flag_enabled("ATRUST_ENABLE_SOCKS_PROXY", true) {
-            self.write_socks_gate_state("closed");
             return "disabled";
         }
         if self
@@ -1707,8 +1678,6 @@ impl Supervisor {
         {
             return "already-running";
         }
-        kill_matching_processes("/opt/tunlet/microsocks");
-        kill_matching_processes("/usr/bin/microsocks");
         match SocksServer::start(
             &self.cfg.socks_bind,
             self.cfg.socks_port,
@@ -1718,88 +1687,28 @@ impl Supervisor {
             self.cfg.socks_dns_fallback(),
         ) {
             Ok(socks) => self.socks = Some(socks),
-            Err(_) => {
-                self.write_socks_gate_state("closed");
-                return "failed";
-            }
+            Err(_) => return "failed",
         }
         "started"
     }
 
-    fn refresh_socks_gate(&mut self) -> Result<(), String> {
+    fn ensure_socks_ready(&mut self) -> Result<(), String> {
         let socks = self.ensure_socks_proxy();
         if matches!(socks, "disabled" | "failed") {
-            self.write_socks_gate_state("closed");
             return Err(format!("embedded SOCKS is {}", socks));
         }
         if !self.data_plane_probe_enabled() {
-            self.write_socks_gate_state("open");
             return Ok(());
         }
-        match self.check_and_record_data_plane() {
-            Ok(()) => {
-                self.write_socks_gate_state("open");
-                Ok(())
-            }
-            Err(err) => {
-                self.write_socks_gate_state("closed");
-                Err(err)
-            }
-        }
+        self.check_and_record_data_plane()
     }
 
     fn reset_socks_proxy(&mut self) -> &'static str {
-        let had_socks = self.socks.is_some();
         if let Some(mut socks) = self.socks.take() {
             socks.stop();
-        }
-        kill_matching_processes("/opt/tunlet/microsocks");
-        kill_matching_processes("/usr/bin/microsocks");
-        self.write_socks_gate_state("closed");
-        if had_socks {
             "stopped"
         } else {
-            self.write_socks_gate_state("closed");
             "not-running"
-        }
-    }
-
-    fn write_socks_gate_state(&self, state: &str) {
-        if self.cfg.socks_gate_state_file.is_empty() {
-            return;
-        }
-        if fs::read_to_string(&self.cfg.socks_gate_state_file)
-            .map(|current| current.trim().eq_ignore_ascii_case(state))
-            .unwrap_or(false)
-        {
-            return;
-        }
-        if let Some(parent) = Path::new(&self.cfg.socks_gate_state_file).parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let tmp = format!(
-            "{}.tmp.{}",
-            self.cfg.socks_gate_state_file,
-            std::process::id()
-        );
-        if fs::write(&tmp, format!("{}\n", state)).is_ok() {
-            let _ = fs::rename(tmp, &self.cfg.socks_gate_state_file);
-        }
-    }
-
-    fn signal_connected_hook(&self) {
-        if self.cfg.connected_signal_file.is_empty() {
-            return;
-        }
-        if let Some(parent) = Path::new(&self.cfg.connected_signal_file).parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.cfg.connected_signal_file)
-        {
-            let _ = writeln!(file, "{} connected", unix_time());
         }
     }
 
@@ -1862,8 +1771,12 @@ impl Supervisor {
         }
         self.last_watchdog = Instant::now();
         let status = self.sdk_status();
+        if status.sdk_code != 0 {
+            // A temporary SDK query failure is not an explicit disconnect.
+            return;
+        }
         if status.connected {
-            match self.refresh_socks_gate() {
+            match self.ensure_socks_ready() {
                 Ok(()) => {
                     if self.health_failures > 0 {
                         eprintln!(
@@ -1872,14 +1785,12 @@ impl Supervisor {
                         );
                     }
                     self.health_failures = 0;
-                    self.write_socks_gate_state("open");
                     if let Err(err) = self.keepalive_tick_if_due() {
                         eprintln!("keepalive request failed: {}", err);
                     }
                 }
                 Err(err) => {
                     self.health_failures = self.health_failures.saturating_add(1);
-                    self.write_socks_gate_state("closed");
                     eprintln!(
                         "data-plane health failed ({}/{}): {}",
                         self.health_failures, self.cfg.health_failure_threshold, err
@@ -1893,7 +1804,6 @@ impl Supervisor {
         }
         self.health_failures = 0;
         if status.pending_sms {
-            self.write_socks_gate_state("closed");
             return;
         }
         if self.socks.is_some()
@@ -1989,7 +1899,6 @@ impl Supervisor {
             "data-plane health exceeded threshold; resetting xtunnel and socks: {}",
             reason
         );
-        self.write_socks_gate_state("closed");
         self.reset_socks_proxy();
         self.stop_xtunnel();
         thread::sleep(Duration::from_secs(2));
@@ -1997,11 +1906,9 @@ impl Supervisor {
         let status = self.wait_for_connected();
         if status.connected {
             let socks = self.ensure_socks_proxy();
-            self.write_socks_gate_state("closed");
             match self.check_and_record_data_plane() {
                 Ok(()) => {
                     self.health_failures = 0;
-                    self.write_socks_gate_state("open");
                     eprintln!(
                         "data-plane health recovered after xtunnel reset ({}, socks {})",
                         xtunnel, socks
@@ -2009,7 +1916,6 @@ impl Supervisor {
                 }
                 Err(err) => {
                     self.health_failures = 0;
-                    self.write_socks_gate_state("closed");
                     eprintln!(
                         "data-plane health is still unhealthy after xtunnel reset ({}, socks {}); preserving SDK session: {}",
                         xtunnel, socks, err
@@ -2018,7 +1924,6 @@ impl Supervisor {
             }
         } else {
             self.health_failures = 0;
-            self.write_socks_gate_state("closed");
             self.stop_xtunnel();
             eprintln!(
                 "SDK is disconnected after xtunnel reset ({}); leaving session cleanup to the disconnected-state watchdog",
@@ -2155,6 +2060,10 @@ impl Supervisor {
     }
 
     fn serve_forever(&mut self) -> i32 {
+        if self.cfg.token.is_empty() {
+            eprintln!("Missing helper token");
+            return 1;
+        }
         let bind = format!("{}:{}", self.cfg.bind_addr, self.cfg.port);
         let listener = match TcpListener::bind(&bind) {
             Ok(listener) => listener,
@@ -2177,7 +2086,7 @@ impl Supervisor {
                         0 => 50,
                         _ => 250,
                     };
-                    thread::sleep(Duration::from_millis(sleep_ms));
+                    relay::wait_readable(&listener, sleep_ms as c_int);
                 }
                 Err(err) => {
                     eprintln!("accept failed: {}", err);
@@ -2192,7 +2101,8 @@ impl Supervisor {
     fn handle_client(&mut self, mut stream: TcpStream) {
         let mut request = Vec::new();
         let mut buf = [0u8; 4096];
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
         loop {
             match stream.read(&mut buf) {
                 Ok(0) => return,
@@ -2216,11 +2126,6 @@ impl Supervisor {
         let mut first = text.lines().next().unwrap_or("").split_whitespace();
         let method = first.next().unwrap_or("");
         let path = first.next().unwrap_or("");
-        if path == "/healthz" && method == "GET" {
-            send_response(&mut stream, 200, "{\"status\":\"ok\"}");
-            return;
-        }
-        self.reload_env_file();
         if !authorized(&text, &self.cfg.token) {
             send_response(&mut stream, 401, "{\"error\":\"unauthorized\"}");
             return;
@@ -2302,25 +2207,6 @@ fn configure_runtime_from_env() {
     let state_dir = env_value("ATRUST_STATE_DIR", DEFAULT_STATE_DIR);
     let _ = fs::create_dir_all(&state_dir);
     let _ = fs::create_dir_all("/run");
-    let state_env = format!("{}/helper.env", state_dir);
-    env::set_var(
-        "TUNLET_HELPER_ENV_FILE",
-        env_value("TUNLET_HELPER_ENV_FILE", &state_env),
-    );
-    env::set_var(
-        "ATRUST_CONNECTED_SIGNAL_FILE",
-        env_value(
-            "ATRUST_CONNECTED_SIGNAL_FILE",
-            &format!("{}/connected.request", state_dir),
-        ),
-    );
-    env::set_var(
-        "TUNLET_SOCKS_GATE_STATE_FILE",
-        env_value(
-            "TUNLET_SOCKS_GATE_STATE_FILE",
-            &format!("{}/socks-gate.state", state_dir),
-        ),
-    );
     env::set_var("SANGFOR_ROOT", "/usr/share/sangfor");
     env::set_var("VPN_ROOT", DEFAULT_VPN_ROOT);
     env::set_var("VPN_RESOURCES", "/usr/share/sangfor/aTrust/resources");
@@ -2700,8 +2586,10 @@ fn socks_accept_loop(
                     continue;
                 }
                 let dns_fallback = Arc::clone(&dns_fallback);
-                thread::spawn(move || {
-                    let _active = ActiveSocksClient;
+                // The closure owns the reservation, including spawn failure.
+                let reservation = ActiveSocksClient;
+                if let Err(err) = thread::Builder::new().spawn(move || {
+                    let _active = reservation;
                     if let Err(err) = handle_socks_client(
                         stream,
                         handshake_timeout_seconds,
@@ -2711,10 +2599,12 @@ fn socks_accept_loop(
                     {
                         eprintln!("socks client failed: {}", err);
                     }
-                });
+                }) {
+                    eprintln!("SOCKS worker unavailable: {}", err);
+                }
             }
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(50));
+                relay::wait_readable(&listener, 1000);
             }
             Err(err) => {
                 eprintln!("socks accept failed: {}", err);
@@ -2725,7 +2615,7 @@ fn socks_accept_loop(
 }
 
 fn socks_client_allowed(active: usize, max_clients: usize, loopback: bool) -> bool {
-    max_clients == 0 || active < max_clients || loopback
+    max_clients == 0 || active < max_clients || (loopback && active < max_clients.saturating_add(2))
 }
 
 fn handle_socks_client(
@@ -2809,7 +2699,7 @@ fn handle_socks_client(
         }
     };
     write_socks_reply(&mut client, 0x00)?;
-    relay_tcp(client, remote, io_timeout)
+    relay::copy(&client, &remote, io_timeout)
 }
 
 fn connect_target(
@@ -2869,28 +2759,6 @@ fn connect_target(
 
 fn write_socks_reply(stream: &mut TcpStream, code: u8) -> io::Result<()> {
     stream.write_all(&[0x05, code, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
-}
-
-fn relay_tcp(mut client: TcpStream, mut remote: TcpStream, io_timeout: Duration) -> io::Result<()> {
-    let _ = client.set_read_timeout(Some(io_timeout));
-    let _ = client.set_write_timeout(Some(io_timeout));
-    let _ = remote.set_read_timeout(Some(io_timeout));
-    let _ = remote.set_write_timeout(Some(io_timeout));
-    let mut client_read = client.try_clone()?;
-    let mut remote_write = remote.try_clone()?;
-    let _ = client_read.set_read_timeout(Some(io_timeout));
-    let _ = remote_write.set_write_timeout(Some(io_timeout));
-    let upstream = thread::spawn(move || {
-        let _ = io::copy(&mut client_read, &mut remote_write);
-        let _ = remote_write.shutdown(Shutdown::Both);
-    });
-    let downstream = thread::spawn(move || {
-        let _ = io::copy(&mut remote, &mut client);
-        let _ = client.shutdown(Shutdown::Both);
-    });
-    let _ = upstream.join();
-    let _ = downstream.join();
-    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -3061,9 +2929,9 @@ fn unix_time() -> u64 {
 
 fn authorized(request: &str, token: &str) -> bool {
     if token.is_empty() {
-        return true;
+        return false;
     }
-    for line in request.lines() {
+    for line in request.lines().take_while(|line| !line.is_empty()) {
         let (name, value) = match line.split_once(':') {
             Some(pair) => pair,
             None => continue,
@@ -3218,6 +3086,23 @@ mod tests {
     };
 
     #[test]
+    fn control_requests_require_the_session_token_in_headers() {
+        let request = "GET /status HTTP/1.1\r\nAuthorization: Bearer fixture\r\n\r\n";
+        assert!(super::authorized(request, "fixture"));
+        assert!(!super::authorized(request, ""));
+        assert!(!super::authorized(request, "other"));
+        let body = "POST /connect HTTP/1.1\r\n\r\nAuthorization: Bearer fixture";
+        assert!(!super::authorized(body, "fixture"));
+    }
+
+    #[test]
+    fn guest_password_envelope_preserves_whitespace_and_quotes() {
+        for value in ["  text  ", "\"test\"", "'quoted'", "a=b #test", "\t a\\b \t"] {
+            assert_eq!(super::trim_env_value(&format!("\"{}\"", value)), value);
+        }
+    }
+
+    #[test]
     fn connection_waits_for_xtunnel_transport() {
         assert!(!transport_is_ready(true, false, 1));
         assert!(!transport_is_ready(true, false, 4));
@@ -3236,6 +3121,57 @@ mod tests {
         ));
     }
 
+    // Run separately so unrelated test threads do not skew /proc counts.
+    #[test]
+    #[ignore]
+    fn socks_worker_budget() {
+        use super::*;
+        fn threads() -> usize {
+            fs::read_dir("/proc/self/task").unwrap().count()
+        }
+        let before = threads();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = target.local_addr().unwrap().port().to_be_bytes();
+        let running = Arc::new(AtomicBool::new(true));
+        let flag = running.clone();
+        let worker = thread::spawn(move || {
+            socks_accept_loop(listener, flag, 64, 5, 30, Arc::new(Config::load().socks_dns_fallback()))
+        });
+        let mut held = Vec::new();
+        let started = Instant::now();
+        for _ in 0..64 {
+            let mut client = TcpStream::connect(addr).unwrap();
+            client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            client.write_all(&[5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1, port[0], port[1]]).unwrap();
+            let mut reply = [0; 12];
+            client.read_exact(&mut reply).unwrap();
+            assert_eq!(&reply[..4], &[5, 0, 5, 0]);
+            let (mut peer, _) = target.accept().unwrap();
+            peer.write_all(b"ok").unwrap();
+            client.read_exact(&mut reply[..2]).unwrap();
+            assert_eq!(&reply[..2], b"ok");
+            held.push((client, peer));
+        }
+        println!("64 sequential handshakes: {:?}", started.elapsed());
+        let delta = threads().saturating_sub(before);
+        println!("64 established SOCKS connections: {} additional threads including acceptor", delta);
+        assert!(delta <= 65);
+        drop(held);
+        running.store(false, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        worker.join().unwrap();
+        for _ in 0..100 {
+            if ACTIVE_SOCKS_CLIENTS.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("SOCKS workers remained after clients closed");
+    }
+
     #[test]
     fn socks_capacity_accepts_normal_clients_below_limit() {
         assert!(socks_client_allowed(127, 128, false));
@@ -3245,7 +3181,8 @@ mod tests {
     #[test]
     fn socks_capacity_reserves_loopback_probe_access() {
         assert!(socks_client_allowed(128, 128, true));
-        assert!(socks_client_allowed(512, 128, true));
+        assert!(socks_client_allowed(129, 128, true));
+        assert!(!socks_client_allowed(130, 128, true));
     }
 
     #[test]

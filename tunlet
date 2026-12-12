@@ -90,80 +90,31 @@ USAGE
 }
 
 show_status() {
-  local all_containers
   local gui_status=stopped
-  local running_containers
-  local response
   local token_file="${STATE_DIR}/helper-token"
+  source "${ROOT_DIR}/scripts/lib/helper.sh"
   source "${ROOT_DIR}/scripts/lib/microvm.sh"
-  if [[ "${TUNLET_RUNTIME:-container}" == microvm || -f "${VM_PID_FILE}" ]]; then
-    tunlet_ui_title "状态" "Status"
-    if tunlet_vm_running; then
-      gui_status=running
-      printf '%s\n' "$(tunlet_text 'MicroVM：运行中' 'MicroVM: running')"
-      if [[ -f "${token_file}" ]]; then
-        response="$(curl --silent --max-time 3 \
-          --header "Authorization: Bearer $(<"${token_file}")" \
-          http://127.0.0.1:54680/status 2>/dev/null || true)"
-        if [[ "${response}" == *'"connected":true'* ]]; then
-          gui_status=connected
-          printf '%s\n' "$(tunlet_text 'aTrust 隧道：已连接' 'aTrust tunnel: connected')"
-          printf '%s\n' 'SOCKS5: 127.0.0.1:11080'
-        else
-          printf '%s\n' "$(tunlet_text 'aTrust 隧道：未连接或状态未知' 'aTrust tunnel: disconnected or unknown')"
-        fi
-      fi
-    else
-      printf '%s\n' "$(tunlet_text 'MicroVM：已停止' 'MicroVM: stopped')"
-    fi
-    if [[ "${TUNLET_GUI_EVENTS:-0}" == 1 ]]; then printf 'TUNLET_STATUS:%s\n' "$gui_status"; fi
-    return 0
-  fi
-
-  if ! command -v container >/dev/null 2>&1; then
-    tunlet_ui_title "状态" "Status"
-    printf '%s\n' "$(tunlet_text 'Apple Container：未安装' 'Apple Container: not installed')"
-    printf '%s\n' "$(tunlet_text 'Tunlet：已停止' 'Tunlet: stopped')"
-    return 0
-  fi
-
-  if ! container system status >/dev/null 2>&1; then
-    tunlet_ui_title "状态" "Status"
-    printf '%s\n' "$(tunlet_text 'Apple Container：已停止' 'Apple Container: stopped')"
-    printf '%s\n' "$(tunlet_text 'Tunlet：已停止' 'Tunlet: stopped')"
-    return 0
-  fi
-
   tunlet_ui_title "状态" "Status"
-  printf '%s\n' "$(tunlet_text 'Apple Container：运行中' 'Apple Container: running')"
-  all_containers="$(container list --all --format json 2>/dev/null || true)"
-  running_containers="$(container list --format json 2>/dev/null || true)"
-
-  if [[ "${running_containers}" == *'"id":"tunlet"'* ]]; then
-    printf '%s\n' "$(tunlet_text 'Tunlet 容器：运行中' 'Tunlet container: running')"
-    if [[ -f "${token_file}" ]]; then
-      response="$(curl --silent --max-time 3 \
-        --header "Authorization: Bearer $(<"${token_file}")" \
-        http://127.0.0.1:54680/status 2>/dev/null || true)"
-      if [[ "${response}" == *'"connected":true'* ]]; then
-        printf '%s\n' "$(tunlet_text 'aTrust 隧道：已连接' 'aTrust tunnel: connected')"
-        printf '%s\n' "$(tunlet_text 'SOCKS5 代理：127.0.0.1:11080' 'SOCKS5 proxy: 127.0.0.1:11080')"
-      else
-        printf '%s\n' "$(tunlet_text 'aTrust 隧道：未连接或状态未知' 'aTrust tunnel: disconnected or unknown')"
-      fi
+  if tunlet_vm_running; then
+    printf '%s\n' "$(tunlet_text 'MicroVM：运行中' 'MicroVM: running')"
+    gui_status=unknown
+    if [[ -r "$token_file" ]]; then
+      gui_status="$(tunlet_helper_status "$(<"$token_file")")" || gui_status=unknown
     fi
-  elif [[ "${all_containers}" == *'"id":"tunlet"'* ]]; then
-    printf '%s\n' "$(tunlet_text 'Tunlet 容器：已停止' 'Tunlet container: stopped')"
+    case "$gui_status" in
+      connected)
+        printf '%s\n' "$(tunlet_text 'aTrust 隧道：已连接' 'aTrust tunnel: connected')"
+        printf '%s\n' 'SOCKS5: 127.0.0.1:11080' ;;
+      disconnected) printf '%s\n' "$(tunlet_text 'aTrust 隧道：未连接' 'aTrust tunnel: disconnected')" ;;
+      unknown) printf '%s\n' "$(tunlet_text 'aTrust 隧道：状态未知' 'aTrust tunnel: unknown')" ;;
+    esac
+  elif [[ "$?" == 2 ]]; then
+    gui_status=unknown
+    printf '%s\n' "$(tunlet_text 'MicroVM：状态未知' 'MicroVM: unknown')"
   else
-    printf '%s\n' "$(tunlet_text 'Tunlet 容器：不存在' 'Tunlet container: not found')"
+    printf '%s\n' "$(tunlet_text 'MicroVM：已停止' 'MicroVM: stopped')"
   fi
-
-  if container image list 2>/dev/null | awk \
-    '$1 == "tunlet-runtime" && $2 == "local-arm64" { found = 1 } END { exit !found }'; then
-    printf '%s\n' "$(tunlet_text '运行镜像：已安装' 'Runtime image: installed')"
-  else
-    printf '%s\n' "$(tunlet_text '运行镜像：未安装' 'Runtime image: not installed')"
-  fi
+  if [[ "${TUNLET_GUI_EVENTS:-0}" == 1 ]]; then printf 'TUNLET_STATUS:%s\n' "$gui_status"; fi
 }
 
 set_language() {

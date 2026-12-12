@@ -22,15 +22,14 @@ printf kernel > "$VM_RUNTIME_DIR/vmlinux"
 printf account > "$STATE_DIR/username"
 printf token > "$STATE_DIR/helper-token"
 printf helper > "$STATE_DIR/bin/tunlet-credentials"
-printf 'microvm\n' > "$STATE_DIR/runtime-backend"
 
+printf 'NO\n' | TUNLET_STATE_DIR="$STATE_DIR" "$ROOT_DIR/tunlet" reclaim >/dev/null
 TUNLET_STATE_DIR="$STATE_DIR" bash "$ROOT_DIR/scripts/reclaim.sh" --dry-run >/dev/null
 [[ -f "$VM_RUNTIME_DIR/rootfs.sqsh" && -f "$STATE_DIR/helper-token" ]]
 TUNLET_STATE_DIR="$STATE_DIR" bash "$ROOT_DIR/scripts/reclaim.sh" --yes >/dev/null
 [[ ! -e "$VM_RUNTIME_DIR" && ! -e "$STATE_DIR/helper-token" ]]
 [[ "$(<"$STATE_DIR/username")" == account ]]
 [[ "$(<"$STATE_DIR/bin/tunlet-credentials")" == helper ]]
-[[ "$(<"$STATE_DIR/runtime-backend")" == microvm ]]
 status="$(TUNLET_STATE_DIR="$STATE_DIR" "$ROOT_DIR/tunlet" --lang en status)"
 [[ "$status" == *'MicroVM: stopped'* ]]
 
@@ -68,6 +67,11 @@ if [[ "$(uname -s)" == Darwin ]]; then
   cp "$ROOT_DIR/scripts/lib/ui.sh" "$ROOT_DIR/scripts/lib/microvm.sh" \
     "$ROOT_DIR/scripts/lib/state-lock.sh" "$checkout/scripts/lib/"
   printf keep > "$checkout/unrelated-file"
+  printf 'NO\n' | bash "$checkout/scripts/uninstall.sh" >/dev/null
+  printf '%s\n' '#!/bin/sh' 'exit 1' > "$checkout/.local/bin/tunlet-credentials"
+  chmod +x "$checkout/.local/bin/tunlet-credentials"
+  if bash "$checkout/scripts/uninstall.sh" --yes >/dev/null 2>&1; then exit 1; fi
+  [[ -x "$checkout/.local/bin/tunlet-credentials" ]]
   printf image > "$checkout/.local/microvm/rootfs.sqsh"
   printf '%s\n' '#!/bin/sh' '[ "$1" = delete-all ] || exit 1' \
     'printf deleted > "${0%/*}/../../keychain-deleted"' > "$checkout/.local/bin/tunlet-credentials"
@@ -76,28 +80,5 @@ if [[ "$(uname -s)" == Darwin ]]; then
   [[ ! -e "$checkout/.local" ]]
   [[ "$(<"$checkout/keychain-deleted")" == deleted ]]
   [[ "$(<"$checkout/unrelated-file")" == keep ]]
-
-  mkdir -p "$STATE_DIR/mock-bin" "$checkout/.local/bin" "$checkout/.local/microvm"
-  printf '%s\n' '#!/bin/sh' \
-    'printf "%s\n" "$*" >> "$TUNLET_FIXTURE_CONTAINER_LOG"' \
-    'if [ "$1" = list ]; then' \
-    '  if [ "${TUNLET_FIXTURE_ACTIVE_LEGACY:-0}" = 1 ]; then printf '\''[{"id":"tunlet"}]'\''; else printf '\''[]'\''; fi' \
-    'fi' > "$STATE_DIR/mock-bin/container"
-  chmod +x "$STATE_DIR/mock-bin/container"
-  export TUNLET_FIXTURE_CONTAINER_LOG="$STATE_DIR/container-calls"
-  if PATH="$STATE_DIR/mock-bin:$PATH" TUNLET_FIXTURE_ACTIVE_LEGACY=1 \
-      bash "$ROOT_DIR/scripts/install.sh" > "$STATE_DIR/install-refusal" 2>&1; then
-    echo 'Upgraded while a legacy container was active' >&2
-    exit 1
-  fi
-  grep -q 'legacy\|旧版' "$STATE_DIR/install-refusal"
-  printf old-image > "$checkout/.local/legacy-container-runtime"
-  printf '%s\n' '#!/bin/sh' 'exit 0' > "$checkout/.local/bin/tunlet-credentials"
-  chmod +x "$checkout/.local/bin/tunlet-credentials"
-  PATH="$STATE_DIR/mock-bin:$PATH" TUNLET_STATE_DIR="$checkout/.local" \
-    bash "$checkout/scripts/uninstall.sh" --yes >/dev/null
-  grep -q '^delete --force tunlet$' "$TUNLET_FIXTURE_CONTAINER_LOG"
-  grep -q '^image delete --force tunlet-runtime:local-arm64$' "$TUNLET_FIXTURE_CONTAINER_LOG"
-  [[ ! -e "$checkout/.local" ]]
 fi
 echo 'Tunlet MicroVM lifecycle regression test passed.'

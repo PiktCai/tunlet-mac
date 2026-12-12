@@ -10,6 +10,23 @@ struct GUIEventTests {
         precondition(TunnelStatus.parse("other output\nTUNLET_STATUS:connected\n") == .connected)
         precondition(TunnelStatus.parse("aTrust tunnel: connected") == nil)
         precondition(TunnelStatus.parse("TUNLET_STATUS:connected\nTUNLET_STATUS:stopped") == nil)
-        print("GUI event tests passed.")
+        precondition(TunnelStatus.parse("TUNLET_STATUS:unknown") == .unknown)
+        precondition(TunnelStatus.parse("TUNLET_STATUS:disconnected") == .disconnected)
+        var monitor = StatusMonitor()
+        precondition(monitor.interval == 60)
+        monitor.observe(.connected)
+        precondition(monitor.interval == 25)
+        for delay: TimeInterval in [1, 2, 10, 10] {
+            monitor.observe(.unknown)
+            precondition(monitor.confirmed == .connected && monitor.uncertain && monitor.interval == delay)
+            precondition((monitor.warning != nil) == (delay == 10))
+        }
+        monitor.observe(.connected)
+        precondition(!monitor.uncertain && monitor.warning == nil)
+        monitor.observe(.disconnected)
+        precondition(monitor.confirmed == .disconnected)
+        monitor.observe(.stopped)
+        precondition(monitor.interval == 60)
+        print("GUI event and adaptive retry tests passed.")
     }
 }

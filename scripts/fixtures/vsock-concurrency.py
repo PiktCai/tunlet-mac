@@ -35,7 +35,12 @@ try:
         held.append(connect_guest(1080))
     with connect_guest(54680) as control:
         control.sendall(b'GET /status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
-        result['control_response'] = control.recv(1024).split(b'\r\n', 1)[0].decode()
+        # A stream can split the status line across multiple reads.
+        with control.makefile("rb") as response:
+            line = response.readline(1024)
+        if not line.endswith(b"\r\n") or line.split()[1:2] != [b"401"]:
+            raise ValueError("unexpected control response")
+        result["control_response"] = line.rstrip().decode("ascii")
     result['outcome'] = 'passed'
 except BaseException as exc:
     result['outcome'] = 'failed'

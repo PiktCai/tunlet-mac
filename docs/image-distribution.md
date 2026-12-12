@@ -1,6 +1,6 @@
 # 运行文件分发
 
-MicroVM 不依赖 OCI 仓库。公开 MicroVM 底座发行物分为两部分：
+公开发布的 MicroVM 底座包含两个文件。
 
 - `vmlinux-<arch>`：Linux 内核。
 - `tunlet-base-<arch>.tar.zst`：开源动态库、supervisor、vsock 桥接器和启动脚本。

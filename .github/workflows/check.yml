@@ -32,6 +32,10 @@ jobs:
         run: |
           rustc --edition=2021 --test scripts/supervisor.rs -o /tmp/tunlet-tests
           /tmp/tunlet-tests
+          /tmp/tunlet-tests --ignored --exact tests::socks_worker_budget --nocapture
+          rustc --edition=2021 --test scripts/vsock-bridge.rs -o /tmp/bridge-tests
+          /tmp/bridge-tests
+          rustc --edition=2021 scripts/fixtures/microvm-guest.rs -o /tmp/test-guest
 
   credentials:
     runs-on: macos-15
